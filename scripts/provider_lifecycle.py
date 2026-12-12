@@ -2831,6 +2831,11 @@ def remove_owned_runtime_for_fresh_activation(
     if isinstance(resolved, Mapping) and isinstance(resolved.get("checkout"), dict):
         source = revalidate_checkout(resolved["checkout"], runner)
         candidate = source / "scripts/runtime_provider.py"
+    retire_bound_runtime(record_path, record, record_identity, runner, candidate)
+
+
+def retire_bound_runtime(record_path, record, record_identity, runner, candidate):
+    """Publish a passive receipt only after the reviewed inverse deployment completes."""
     recover_and_remove_owned_runtime(record_path, record, record_identity, runner, candidate)
     replacement = copy.deepcopy(record)
     replacement["schema"] = RECORD_SCHEMA

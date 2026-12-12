@@ -439,7 +439,7 @@ class RemovalFiles(Files):
         if (not isinstance(receipt, dict) or set(receipt) != fields or
                 receipt['repository'] != REPOSITORY or receipt['lifecycle'] != LIFECYCLE or
                 (receipt['productVersion'], receipt['debianVersion']) not in
-                    ((VERSION, DEBIAN), ('1.1.1', '1.1.1-1'), ('1.0.0', '1.0.0-1'))):
+                    ((VERSION, DEBIAN), ('1.1.2', '1.1.2-1'), ('1.1.1', '1.1.1-1'), ('1.0.0', '1.0.0-1'))):
             raise ValueError('unsupported passive predecessor package')
         return receipt['debianVersion']
 
