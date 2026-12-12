@@ -401,6 +401,19 @@ class Tests(unittest.TestCase):
                 files.prune_removed_directories(expected_uid=os.geteuid())
             self.assertFalse(state.exists() or library.exists())
 
+    def test_removal_accepts_exact_predecessor_package_version(self):
+        for version in ('1.1.2', '1.1.3'):
+            with self.subTest(version=version):
+                from version_identity import REPOSITORY, LIFECYCLE
+                receipt = dict(repository=REPOSITORY, lifecycle=LIFECYCLE, productVersion=version,
+                               debianVersion=version + '-1', payload={}, uapi={}, scripts={})
+                with patch.object(deploy.package_preflight, 'regular', side_effect=lambda _: json.dumps(receipt).encode()):
+                    files = deploy.RemovalFiles()
+                    self.assertEqual(files.package_version(Path('/fixture')), version + '-1')
+                    receipt['debianVersion'] = version + '-2'
+                    with self.assertRaisesRegex(ValueError, 'unsupported passive predecessor'):
+                        files.package_version(Path('/fixture'))
+
     def test_passive_package_baseline_preserves_only_exact_overlays(self):
         import hashlib
         with tempfile.TemporaryDirectory() as temporary:

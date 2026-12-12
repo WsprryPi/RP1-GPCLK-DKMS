@@ -122,6 +122,35 @@ class ContractTests(unittest.TestCase):
                     self.assertIn("update-execute", runner.calls)
                     self.assertTrue(set(runner.calls) <= {"capabilities", "update-plan", "update-execute"})
 
+    def test_interrupted_v112_release_retries_from_neutral_restored(self):
+        host = provider_fixture.RemovalHost(activated=True, source_commit=provider.runtime_binding.V112_SOURCE,
+                                           product_version='1.1.2')
+        receipt = provider.installation_status(host)['receipt']
+        record = {'schema': installer.RECORD_SCHEMA, 'channel': 'release',
+                  'sourceCommit': receipt['sourceCommit'], 'manifest': {'productVersion': '1.1.2'},
+                  'runtime': receipt}
+        host.fixture.Tests().recovered_route(host.system, removal=True)
+        application = host.system.records['application.json']
+        application['previousIdle'] = '00000000-0000-0000-0000-000000000099'
+        captured = host.system.records['manager.json']['response']['state']['application']
+        captured['previousIdle'] = application['previousIdle']
+        host.system.idle = provider.application.idle_bytes(dict(application, token=application['previousIdle']))
+        host.files.crash = host.files.count + 1
+        with mock.patch.object(installer, 'require_unchanged_ownership'), \
+             mock.patch.object(installer, 'replace_owned_record') as replaced, \
+             mock.patch.object(installer, 'remove_empty_runtime_dropin'), \
+             mock.patch.object(installer.platform, 'release', return_value=host.running_kernel()):
+            args = (Path('/fixture/record.json'), record, object())
+            def release():
+                installer.retire_bound_runtime(*args, PublicRunner(host), PROVIDER/'scripts/runtime_provider.py')
+            with self.assertRaisesRegex(ValueError, 'crash after durable write'):
+                release()
+            replaced.assert_not_called()
+            release()
+            replaced.assert_called_once_with(*args, {k: v for k, v in record.items() if k != 'runtime'})
+            self.assertTrue(host.update_absent())
+            self.assertFalse(host.system.consumer)
+
     def test_ordinary_caller_recovers_inhibited_v111_with_and_without_mask(self):
         for mask in (None, 'masked', 'masked-runtime'):
             with self.subTest(mask=mask):

@@ -1506,6 +1506,27 @@ class UpdateTests(unittest.TestCase):
                 if active:
                     self.assertNotEqual(current['service']['MainPID'], expected['service']['MainPID'])
 
+    def test_predecessor_retry_after_station_route_removal(self):
+        for version, source in (('1.1.2', binding.V112_SOURCE), ('1.1.3', binding.V113_SOURCE)):
+            with self.subTest(version=version):
+                host = RemovalHost(activated=True, source_commit=source, product_version=version)
+                request = self.request(host)
+                host.fixture.Tests().recovered_route(host.system, removal=True)
+                with self.assertRaises(ValueError):
+                    binding.validate(host.value)
+                self.assertEqual(binding.validate_for_removal(host.value), host.value)
+                changed = copy.deepcopy(host.value)
+                changed['sourceCommit'] = 'b' * 40
+                del changed['artifactSetSha256']
+                changed['artifactSetSha256'] = binding.canonical_digest(changed)
+                with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
+                    binding.validate_for_removal(changed)
+                for _ in range(8):
+                    if self.step(host, request)['status'] == 'prepared':
+                        break
+                self.assertTrue(host.update_absent())
+                self.assertFalse(host.system.consumer)
+
     def test_v111_is_recovery_only_and_requires_the_release_source(self):
         host = RemovalHost(activated=True, source_commit=binding.V111_SOURCE, product_version='1.1.1')
         with self.assertRaises(ValueError):

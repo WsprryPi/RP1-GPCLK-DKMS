@@ -76,6 +76,8 @@ def validate(binding, *, product_version=PRODUCT_VERSION):
     return binding
 
 
+V113_SOURCE = 'e100c3e7eaabaf30d5e26359ff17b71f4ef55d4b'
+V112_SOURCE = 'cc53e2024ccf186ff158b296817f6dad7f30bf76'
 V111_SOURCE = '90f206afd7aaa59411cba40688f0178db8cfe256'
 
 
@@ -84,6 +86,12 @@ def validate_for_update(binding):
     if (isinstance(binding, dict) and binding.get('productVersion') == '1.1.1'
             and binding.get('sourceCommit') == V111_SOURCE):
         return validate(binding, product_version='1.1.1')
+    if (isinstance(binding, dict) and binding.get('productVersion') == '1.1.2'
+            and binding.get('sourceCommit') == V112_SOURCE):
+        return validate(binding, product_version='1.1.2')
+    if (isinstance(binding, dict) and binding.get('productVersion') == '1.1.3'
+            and binding.get('sourceCommit') == V113_SOURCE):
+        return validate(binding, product_version='1.1.3')
     if not isinstance(binding, dict) or binding.get('productVersion') != PRODUCT_VERSION:
         raise ValueError('unsupported predecessor runtime identity')
     return validate(binding)
