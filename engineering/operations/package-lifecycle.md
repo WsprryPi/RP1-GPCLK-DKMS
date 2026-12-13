@@ -182,7 +182,7 @@ APT tools may receive distribution updates at image construction; retain the
 immutable image ID and recorded tool versions. Package tests run without a
 network. They require no host boot/module/service/device mounts and no module,
 reboot or hardware capabilities. Only filesystem ownership and APT user-switch
-capabilities are retained. Each scenario is removed with its container; results
+capabilities are retained. The harness prepares the selected board identity outside the container and mounts it read-only at `/rp1-board`. A link in the private `/sys` tmpfs exposes it at `/sys/firmware`. The container checks both device-tree properties before starting the test. Each scenario is removed with its container; results
 and logs stay in the new external output directory. Its mode is `0700`;
 individual scenario bind-mount directories use `0777` beneath it so both users
 can record results without `CAP_DAC_OVERRIDE`.

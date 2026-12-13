@@ -58,6 +58,9 @@ def execute(cancellation):
     run_id = uuid.uuid4().hex
     output.mkdir(mode=0o700)
     (output/'image.json').write_text(image)
+    firmware = output/'pi5-firmware'
+    subprocess.run([str(ROOT/'tests/with_package_board.sh'), '--prepare', 'pi5', str(firmware)],
+                   check=True, timeout=30)
     results = []
     deadline = time.monotonic()+3600
     for scenario in requested:
@@ -72,6 +75,7 @@ def execute(cancellation):
                    '--cap-add', 'CHOWN', '--cap-add', 'FOWNER', '--cap-add', 'SETUID',
                    '--cap-add', 'SETGID', '--security-opt', 'no-new-privileges',
                    '--tmpfs', '/sys:rw,nosuid,nodev,noexec,size=1m',
+                   '-v', str(firmware)+':/rp1-board:ro',
                    '--pids-limit', '256', '--cpus', '4', '--memory', '2g',
                    '--cidfile', str(output/(scenario+'.cid')),
                    '--label', RUN_LABEL+'='+run_id,

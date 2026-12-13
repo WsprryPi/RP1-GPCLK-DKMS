@@ -79,12 +79,16 @@ jobs:
       - name: Inactive provider upgrade and deferred target detection
         timeout-minutes: 10
         run: |
+          for board in pi5 pi4; do
+            tests/with_package_board.sh --prepare "$board" "$RUNNER_TEMP/rp1-$board"
+          done
           for policy in disabled inactive; do
             board=pi5
             if [ "$policy" = inactive ]; then board=pi4; fi
             docker run --rm --network none --cap-drop ALL \
               --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
               --security-opt no-new-privileges --tmpfs /sys:rw,nosuid,nodev,noexec,size=1m \
+              -v "$RUNNER_TEMP/rp1-$board:/rp1-board:ro" \
               -v "$PWD:/source:ro" \
               -v /tmp/rp1-lifecycle-inputs:/inputs:ro rp1-lifecycle /source/tests/with_package_board.sh "$board" sh -ec '
                 set -- /inputs/predecessor/*.deb
@@ -99,6 +103,7 @@ jobs:
           docker run --rm --network none --cap-drop ALL \
             --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
             --security-opt no-new-privileges --tmpfs /sys:rw,nosuid,nodev,noexec,size=1m \
+            -v "$RUNNER_TEMP/rp1-pi5:/rp1-board:ro" \
             -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/source:ro" -v /tmp/rp1-lifecycle-inputs/candidate:/candidate:ro \
             -v /tmp/rp1-lifecycle-inputs/predecessor:/predecessor:ro \
@@ -111,6 +116,7 @@ jobs:
           docker run --rm --network none --cap-drop ALL \
             --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
             --security-opt no-new-privileges --tmpfs /sys:rw,nosuid,nodev,noexec,size=1m \
+            -v "$RUNNER_TEMP/rp1-pi5:/rp1-board:ro" \
             -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/source:ro" -v /tmp/rp1-upgrade-results:/results \
             -w /source rp1-lifecycle /source/tests/with_package_board.sh pi5 python3 tests/package_upgrade_linux.py
@@ -126,6 +132,7 @@ jobs:
           docker run --rm --network none --cap-drop ALL \
             --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
             --security-opt no-new-privileges --tmpfs /sys:rw,nosuid,nodev,noexec,size=1m \
+            -v "$RUNNER_TEMP/rp1-pi5:/rp1-board:ro" \
             -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$PWD:/source:ro" -v /tmp/rp1-lifecycle-inputs/candidate:/candidate:ro \
             -v /tmp/rp1-published-100:/published-100:ro \
