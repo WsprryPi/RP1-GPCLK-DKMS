@@ -310,6 +310,23 @@ class Tests(unittest.TestCase):
                     signatures.verify(signed, certificate, '/fixture/module.ko')
                 self.assertEqual(caught.exception.result['exitStatus'], status)
 
+    def test_private_board_inputs(self):
+        import subprocess
+        helper = ROOT/'tests/with_package_board.sh'
+        for board, expected in [('pi5', 'eligible'), ('cm5', 'eligible'), ('pi4', 'inactive')]:
+            root = self.root/board
+            command = [helper, '--prepare', board, root]
+            subprocess.run(command, check=True)
+            tree = root/'devicetree/base'
+            model = (tree/'model').read_bytes()
+            compatible = (tree/'compatible').read_bytes()
+            self.assertTrue(model.endswith(b'\0') and compatible.endswith(b'\0'))
+            self.assertEqual(guard.classify(model[:-1].decode(), compatible[:-1].decode().split('\0')), expected)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        unknown = self.root/'unknown'
+        self.assertNotEqual(subprocess.run([helper, '--prepare', 'unknown', unknown]).returncode, 0)
+        self.assertFalse(unknown.exists())
+
     def test_exact_header_archive_inventory_is_consumed_by_provisioning(self):
         import re
         manifest = ROOT/'tools/lifecycle-headers.sha256'
@@ -385,6 +402,9 @@ class Tests(unittest.TestCase):
 
         def command(argv, **kwargs):
             if argv[0] == 'docker':
+                self.assertIn(str(output/'pi5-firmware')+':/rp1-board:ro', argv)
+                self.assertIn('/sys:rw,nosuid,nodev,noexec,size=1m', argv)
+                self.assertTrue((output/'pi5-firmware/devicetree/base/model').is_file())
                 supplied = json.loads(next(a.split('=', 1)[1] for a in argv
                     if a.startswith('RP1_LIFECYCLE_CONTEXT=')))
                 (output/'missing-headers/result.json').write_text(json.dumps(result_value(supplied)))

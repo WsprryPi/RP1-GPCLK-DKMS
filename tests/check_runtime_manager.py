@@ -402,7 +402,7 @@ class Tests(unittest.TestCase):
             self.assertFalse(state.exists() or library.exists())
 
     def test_removal_accepts_exact_predecessor_package_version(self):
-        for version in ('1.1.2', '1.1.3'):
+        for version in ('1.1.2', '1.1.3', '1.1.4'):
             with self.subTest(version=version):
                 from version_identity import REPOSITORY, LIFECYCLE
                 receipt = dict(repository=REPOSITORY, lifecycle=LIFECYCLE, productVersion=version,
