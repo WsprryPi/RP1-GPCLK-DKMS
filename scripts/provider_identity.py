@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 sys.dont_write_bytecode = True
-from version_identity import from_header, parse, debian_version
+from version_identity import REPOSITORY, from_header, require_supported_product, debian_version
 
 CONTRACT = 'rp1-gpclk-provider-identity-v1'
 LIFECYCLE = 'rp1-gpclk-provider-lifecycle-v1'
@@ -30,9 +30,10 @@ def read(path, maximum=1024*1024):
 def describe(root=None):
     root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     version, debian = from_header(read(root/'include/rp1_gpclk/version.h',4096).decode())
+    require_supported_product(version)
     return {
         'schemaVersion': 1, 'contract': CONTRACT,
-        'repository': 'WsprryPi/RP1-GPIO-CLK-DKMS', 'module': 'rp1-gpclk-dkms',
+        'repository': REPOSITORY, 'module': 'rp1-gpclk-dkms',
         'productVersion': version, 'debianVersion': debian,
         'interfaces': dict(INTERFACES), 'capabilities': list(CAPABILITIES),
         'compatibilityIdentities': {route: 'v'+version+'-rp1-'+route for route in ('gpio4','gpio20')},
@@ -46,9 +47,9 @@ def validate(value, requirements=None):
               'interfaces','capabilities','compatibilityIdentities','uapiSha256'}
     if (not isinstance(value,dict) or set(value)!=fields or type(value['schemaVersion']) is not int
             or value['schemaVersion']!=1 or value['contract']!=CONTRACT
-            or value['repository']!='WsprryPi/RP1-GPIO-CLK-DKMS' or value['module']!='rp1-gpclk-dkms'):
+            or value['repository']!=REPOSITORY or value['module']!='rp1-gpclk-dkms'):
         raise ValueError('provider identity contract differs')
-    parse(value['productVersion'])
+    require_supported_product(value['productVersion'])
     if len(value['productVersion'])>48:raise ValueError('provider version exceeds UAPI identity capacity')
     if (not isinstance(value['debianVersion'],str) or len(value['debianVersion'])>128
             or not re.fullmatch(r'[0-9][0-9A-Za-z.+:~\-]*',value['debianVersion'])):

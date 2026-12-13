@@ -111,7 +111,7 @@ class Tests(unittest.TestCase):
                                       for route in ('gpio4', 'gpio20')})
             self.assertIn('PACKAGE_VERSION="'+version+'"', value[5])
 
-    def payload(self, root, version='1.2.0', revision='1'):
+    def payload(self, root, version='2.2.0', revision='1'):
         header = ('#define RP1_GPCLK_MODULE_VERSION "'+version+'"\n'
                   '#define RP1_GPCLK_DEBIAN_REVISION "'+revision+'"\n')
         name = f'usr/src/{identity.PACKAGE}-{version}/include/rp1_gpclk/version.h'
@@ -143,10 +143,10 @@ class Tests(unittest.TestCase):
             root = Path(directory)
             old, owned, path = self.payload(root)
             new = copy.deepcopy(old)
-            new.update(productVersion='1.10.0',debianVersion='1.10.0-1')
-            with patch.object(guard,'INCOMING',new), patch.object(guard,'VERSION','1.10.0'), patch.object(guard,'DEBIAN','1.10.0-1'), patch.object(guard,'transition',side_effect=lambda a,b: identity.transition(a,b,'1.10.0','1.10.0-1')):
+            new.update(productVersion='2.10.0',debianVersion='2.10.0-1')
+            with patch.object(guard,'INCOMING',new), patch.object(guard,'VERSION','2.10.0'), patch.object(guard,'DEBIAN','2.10.0-1'), patch.object(guard,'transition',side_effect=lambda a,b: identity.transition(a,b,'2.10.0','2.10.0-1')):
                 guard.package_transition(root,owned)
-                self.assertEqual(guard.installed_version(root,owned),'1.2.0')
+                self.assertEqual(guard.installed_version(root,owned),'2.2.0')
                 path.unlink()
                 with self.assertRaisesRegex(ValueError,'repair|header'):
                     guard.package_transition(root,owned)
@@ -156,7 +156,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(guard,'OWNER_UID',os.getuid()):
             root = Path(directory)
             old,owned,path = self.payload(root)
-            compare = lambda a,b: identity.transition(a,b,'1.2.0','1.2.0-1')
+            compare = lambda a,b: identity.transition(a,b,'2.2.0','2.2.0-1')
             with patch.object(guard,'INCOMING',old),patch.object(guard,'transition',side_effect=compare):
                 guard.package_transition(root,owned)
                 original = path.read_bytes()

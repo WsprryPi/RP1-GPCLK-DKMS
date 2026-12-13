@@ -22,7 +22,7 @@ def fixture_repo(base: pathlib.Path) -> pathlib.Path:
     command("git", "init", "-q", cwd=source); command("git", "config", "user.email", "test@example.invalid", cwd=source)
     command("git", "config", "user.name", "test", cwd=source); command("git", "add", ".", cwd=source)
     assert command("git", "commit", "-qm", "fixture", cwd=source).returncode == 0
-    assert command("git", "remote", "add", "origin", "https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git", cwd=source).returncode == 0
+    assert command("git", "remote", "add", "origin", "https://github.com/WsprryPi/RP1-GPCLK-DKMS.git", cwd=source).returncode == 0
     return source
 
 
@@ -32,6 +32,7 @@ def test_render() -> None:
         result = command(str(source / "scripts/render-development-tree"), "--source", str(source), "--output", str(output), cwd=source)
         assert result.returncode == 0, result.stderr
         manifest = json.loads((output / "DEVELOPMENT_MANIFEST.json").read_text())
+        assert manifest["repositoryUrl"] == "https://github.com/WsprryPi/RP1-GPCLK-DKMS.git"
         assert manifest["schema"] == DEV.SCHEMA == "rp1-gpclk-source-development-manifest"
         workflow = (source / ".github/workflows/offline.yml").read_text()
         schema_references = set(re.findall(r"\bschema/[A-Za-z0-9_.-]+\.schema\.json\b", workflow))

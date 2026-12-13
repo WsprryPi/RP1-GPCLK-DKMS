@@ -17,7 +17,7 @@ import tempfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"scripts"))
-LOCK_PATH = ROOT / "tests/fixtures/synthetic-release-1.0.1.json"
+LOCK_PATH = ROOT / "tests/fixtures/synthetic-release-2.0.1.json"
 spec = importlib.util.spec_from_file_location("rp1_installer", ROOT / "scripts/provider_lifecycle.py")
 installer = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = installer

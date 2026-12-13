@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Published v1.0.0 -> kernel update -> current provider, in a restricted container.
+"""Rebuilt candidate -> kernel update -> same provider, in a restricted container.
 
 Native APT/dpkg/DKMS and filesystem recovery execute. Kernel/boot identity and
 systemd observations are fixtures; no host modules, services, GPIO, or RF run.
@@ -27,9 +27,6 @@ import runtime_deployment as deployment
 import runtime_binding
 from version_identity import VERSION, DEBIAN
 
-OLD_COMMIT = 'e17d710499e8c7c630d2eda6adececd7f6b797f5'
-
-
 class Runner(provider.Runner):
     def run(self, command, **options):
         if len(command) > 2 and command[0] == 'python3' and command[1].endswith('/scripts/runtime_provider.py'):
@@ -49,34 +46,26 @@ def clone(commit, destination):
 def main():
     output = Path('/results')
     assert output.is_dir() and not any(output.iterdir())
-    lifecycle.OLD = Path('/published-100/rp1-gpclk-dkms_1.0.0-1_all.deb')
     lifecycle.setup()  # Refuses network, host system mounts, or hardware capabilities.
     # clone's upload-pack subprocess needs its own protected Git configuration.
     # Trust only this read-only fixture input, including when Actions owns it.
     subprocess.run(['git', 'config', '--global', '--add', 'safe.directory', '/source/.git'], check=True)
     old_kernel, new_kernel = lifecycle.KERNELS
     manifest = json.loads(Path('/candidate', provider.MANIFEST_NAME).read_text())
-    previous = json.loads(Path('/published-100', provider.MANIFEST_NAME).read_text())
-    assert previous['productVersion'] == '1.0.0' and previous['sourceCommit'] == OLD_COMMIT
-    assert provider.sha256_file(lifecycle.OLD) == previous['package']['sha256']
-    assert manifest['productVersion'] == VERSION and VERSION != '1.0.0'
+    assert manifest['productVersion'] == VERSION and manifest['debianVersion'] == DEBIAN
+    provider.validate_manifest(manifest, tag='v'+VERSION, tag_commit=manifest['sourceCommit'])
     runner = Runner()
     record = provider.DEFAULT_RECORD
     record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix='rp1-kernel-upgrade-') as temporary:
         root = Path(temporary)
-        old_source, source = root/'old-source', root/'source'
-        clone(OLD_COMMIT, old_source)
+        source = root/'source'
         clone(manifest['sourceCommit'], source)
-        old_state, state = root/'old-state', root/'state'
-        old_state.mkdir(mode=0o700); state.mkdir(mode=0o700)
-        old_package = old_state/lifecycle.OLD.name
-        shutil.copyfile(lifecycle.OLD, old_package); old_package.chmod(0o600)
+        provider.require_compatible_runtime_source(source, manifest['sourceCommit'], runner)
+        state = root/'state'
+        state.mkdir(mode=0o700)
         package = state/manifest['package']['filename']
         shutil.copyfile(lifecycle.DEB, package); package.chmod(0o600)
-        old_resolved = {'channel': 'release', 'tag': 'v1.0.0', 'commit': OLD_COMMIT,
-            'manifest': previous, 'packagePath': str(old_package),
-            'checkout': provider.validate_checkout(str(old_source), runner)}
         resolved = {'channel': 'release', 'tag': manifest['releaseTag'], 'commit': manifest['sourceCommit'],
             'manifest': manifest, 'packagePath': str(package),
             'checkout': provider.validate_checkout(str(source), runner)}
@@ -85,7 +74,7 @@ def main():
         future = Path('/lib/modules', new_kernel)
         shutil.move(str(future), str(root/'future-kernel'))
         with mock.patch.object(provider.platform, 'release', return_value=old_kernel):
-            provider.apply_release(old_state, old_resolved, record, Path('/'), runner)
+            provider.apply_release(state, resolved, record, Path('/'), runner)
         shutil.move(str(root/'future-kernel'), str(future))
         subprocess.run(['dkms', 'autoinstall', '-k', new_kernel], check=True)
         # A fixed, disabled application companion and systemd adapter model the
@@ -114,13 +103,13 @@ raise SystemExit(99)
 ''')
         systemctl.chmod(0o755)
         bundle = root/'old-bundle'
-        subprocess.run(['python3', '-B', str(old_source/'scripts/build_runtime_bundle.py'),
+        subprocess.run(['python3', '-B', str(source/'scripts/build_runtime_bundle.py'),
             '/lib/modules/'+old_kernel+'/updates/dkms', str(bundle),
             '--application-companion', str(companion), '--kernel', old_kernel], check=True)
         binding = runtime_binding.validate_for_removal(json.loads((bundle/'binding.json').read_text()))
         capture = {'version':1,'wasActive':False,'administratorMasked':False,
             'service':{'LoadState':'loaded','ActiveState':'inactive','UnitFileState':'enabled','MainPID':'0'},
-            'companion':{'contract':'wsprrypi-route-application-v1','route':'gpio4','transmit':False,'config':'/usr/local/etc/wsprrypi.ini'}}
+            'companion':{'contract':'wsprrypi-route-application-v1','backend':'rp1-gpclk','route':'gpio4','transmit':False,'config':'/usr/local/etc/wsprrypi.ini'}}
         values = {path:(bundle/(deployment.admin.digest(path.encode())+'.bin')).read_bytes()
                   for path in deployment.INVENTORY}
         values[deployment.BINDING] = (bundle/'binding.json').read_bytes()
@@ -135,7 +124,7 @@ raise SystemExit(99)
         deployment.admin.STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
         Path(deployment.LAST_DEPLOYMENT).write_bytes(deployment.journal_bytes(inverse))
         Path(deployment.LAST_DEPLOYMENT).chmod(0o600)
-        # Construct exact prior-boot terminal evidence with the old provider's
+        # Construct exact prior-boot terminal evidence with the same candidate's
         # fixture. The incoming provider validates every retained byte/journal.
         evidence = root/'activation.json'
         subprocess.run(['python3','-B','-c', '''import sys,json,pathlib
@@ -146,15 +135,15 @@ s=f.System(f.captured(False,False));s.binding_value=json.loads(pathlib.Path(sys.
 s.deployed=json.loads(pathlib.Path(sys.argv[3]).read_text());s.deployment_raw=pathlib.Path(sys.argv[3]).read_bytes()
 p=a.activation_plan(s);a.ensure(s,p,a.plan_digest(p),f.lock)
 pathlib.Path(sys.argv[4]).write_text(json.dumps(s.journal))
-''',str(old_source),str(bundle/'binding.json'),deployment.LAST_DEPLOYMENT,str(evidence)],check=True)
+''',str(source),str(bundle/'binding.json'),deployment.LAST_DEPLOYMENT,str(evidence)],check=True)
         journal=json.loads(evidence.read_text())
         deployment.admin.STATE.joinpath('activation.json').write_bytes(evidence.read_bytes())
         deployment.admin.STATE.joinpath('activation.json').chmod(0o600)
         owned=json.loads(record.read_text())
         owned['runtime']={'readinessContract':runtime_provider.CONTRACT,
             'bindingSha256':deployment.admin.digest(values[deployment.BINDING]),
-            'artifactSetSha256':binding['artifactSetSha256'],'sourceCommit':OLD_COMMIT,
-            'productVersion':'1.0.0','targetKernel':old_kernel,
+            'artifactSetSha256':binding['artifactSetSha256'],'sourceCommit':manifest['sourceCommit'],
+            'productVersion':VERSION,'targetKernel':old_kernel,
             'compatibilityIdentities':binding['compatibilityIdentities'],
             'deploymentPlanSha256':deployment.plan_hash(inverse),
             'activationPlanSha256':journal['planSha256'],'activationRequestId':journal['requestId'],
@@ -175,14 +164,14 @@ pathlib.Path(sys.argv[4]).write_text(json.dumps(s.journal))
             assert current['sourceCommit']==manifest['sourceCommit'] and current['tag']==manifest['releaseTag']
             state_before=lifecycle.snapshot()
             assert all(m['version']==VERSION for m in state_before['modules'])
-            assert 'rp1-gpclk-dkms/1.0.0' not in state_before['dkms']
+            assert len(state_before['modules']) == 2 * len(lifecycle.KERNELS)
             provider.apply(argparse.Namespace(state_dir=state,record=record,root=Path('/')),runner)
             assert lifecycle.snapshot()['modules']==state_before['modules']
         lifecycle.neutral()
-        result={'status':'PASS','predecessor':'1.0.0','successor':VERSION,
-            'predecessorSource':OLD_COMMIT,'candidateSource':manifest['sourceCommit'],
+        result={'status':'PASS','predecessor':VERSION,'successor':VERSION,
+            'predecessorSource':manifest['sourceCommit'],'candidateSource':manifest['sourceCommit'],
             'oldKernel':old_kernel,'newKernel':new_kernel,'nativeDkmsAutoinstall':True,
-            'runtimeRemovedThroughNormalUpgrade':True,'idempotentRepeat':True,
+            'runtimeRemovedAfterKernelUpgrade':True,'packageVersionChanged':False,'idempotentRepeat':True,
             'transmissionAuthorized':False,'kernelBootAndSystemdAreFixtures':True,
             'hardwareQualification':False,'rfQualification':False}
         (output/'kernel-upgrade-result.json').write_text(json.dumps(result,indent=2)+'\n')

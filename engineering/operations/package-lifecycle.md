@@ -13,6 +13,13 @@ The maintained [synthetic version fixture](../../release/lifecycle-version-fixtu
 uses current passive packaging and both modules at a test-only version. It
 exercises normal upgrades, removal, rollback, and retry in restricted containers.
 It supplies no published predecessor identity or historical qualification.
+The public removal test uses the fixture's rebuilt package, source commit,
+inventory and digest to exercise a managed upgrade without downloading a
+prior release. The kernel recovery test installs the verified candidate on
+one kernel, adds a second kernel, retires the first kernel's runtime and
+reapplies the same candidate. This isolates kernel recovery from package
+version changes. Neither test needs a published release.
+
 Equal UAPI bytes alone establish no package or runtime transition authority.
 
 The current package owns its complete dpkg-listed data: versioned `/usr/src`

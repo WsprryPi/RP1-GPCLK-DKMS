@@ -64,8 +64,8 @@
       "executionAuthorization": false
     },
     "version-fixture": {
-      "packageManager": "ii  0.0.0-1",
-      "dkms": "one 0.0.0 registration",
+      "packageManager": "ii  2.0.0~0-1",
+      "dkms": "one 2.0.0-0 registration",
       "modulesByKernel": "one consumer and one controller for each eligible kernel",
       "sourceTree": "exact selected predecessor source",
       "overlays": "inactive package data under /usr/lib",
@@ -109,7 +109,7 @@
       "executionAuthorization": false
     },
     "version-fixture-partial": {
-      "packageManager": "iF  0.0.0-1",
+      "packageManager": "iF  2.0.0~0-1",
       "dkms": "attributable predecessor build prefix",
       "modulesByKernel": "bounded predecessor prefix; no successor modules",
       "sourceTree": "exact selected predecessor source",
@@ -274,8 +274,8 @@
       "executionAuthorization": false
     },
     "version-fixture-remove-failed": {
-      "packageManager": "pi  0.0.0-1",
-      "dkms": "one 0.0.0 registration",
+      "packageManager": "pi  2.0.0~0-1",
+      "dkms": "one 2.0.0-0 registration",
       "modulesByKernel": "one consumer and one controller for each eligible kernel",
       "sourceTree": "exact selected predecessor source",
       "overlays": "inactive package data under /usr/lib",
@@ -546,7 +546,7 @@
     },
     {
       "id": "17",
-      "startingState": "authoritative-inactive-0.0.0",
+      "startingState": "authoritative-inactive-2.0.0-0",
       "operation": "upgrade-current-passive-version-fixture",
       "disposition": "permitted",
       "exitStatus": 0,
@@ -560,7 +560,7 @@
     },
     {
       "id": "18",
-      "startingState": "authoritative-inactive-0.0.0",
+      "startingState": "authoritative-inactive-2.0.0-0",
       "operation": "owning-remove-then-successor-install",
       "disposition": "permitted",
       "exitStatus": 0,

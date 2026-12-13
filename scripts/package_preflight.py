@@ -20,7 +20,7 @@ PACKAGE = 'rp1-gpclk-dkms'
 # Only a file-backed entry point needs its own directory on the import path.
 if '__file__' in globals() and __file__ != '<stdin>':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from version_identity import (VERSION, DEBIAN, REPOSITORY, LIFECYCLE, parse,
+from version_identity import (VERSION, DEBIAN, REPOSITORY, LIFECYCLE, require_supported_product,
                               transition, from_header)
 
 
@@ -158,7 +158,7 @@ def installed_version(root, owned=None):
     if len(versions) > 1:
         raise ValueError('ambiguous package source identity')
     version = next(iter(versions), VERSION)
-    parse(version)
+    require_supported_product(version)
     return version
 
 

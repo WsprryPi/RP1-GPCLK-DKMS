@@ -105,6 +105,20 @@ class RunnerFixtures:
         self.addCleanup(MOD.configure_provider_repository, MOD.REPOSITORY)
         MOD.configure_provider_repository(MOD.REPOSITORY)
 
+    def source_runner(self, source, commit, contract, version=None):
+        git = ("git", "--no-replace-objects", "-C", str(source))
+        header = (ROOT / "include/rp1_gpclk/version.h").read_text()
+        if version is not None:
+            header = header.replace(MOD.from_header(header)[0], version)
+        return self.runner({
+            (*git, "merge-base", "--is-ancestor", MOD.INTEGRATION_BASE, commit):
+                MOD.CommandResult("", "", 0),
+            (*git, "cat-file", "blob", commit + ":release/wsprrypi-consumer-contract.json"):
+                MOD.CommandResult(contract, "", 0),
+            (*git, "cat-file", "blob", commit + ":include/rp1_gpclk/version.h"):
+                MOD.CommandResult(header, "", 0),
+        })
+
     def runner(self, responses=None, *, steps=()):
         runner = StrictCommands({key: value for key, value in (responses or {}).items()
                                  if (key.argv if isinstance(key, Command) else key) not in {step.argv for step in steps}},
@@ -203,8 +217,8 @@ class RepositoryAuthorityTests(RunnerFixtures, unittest.TestCase):
         parsed = fixture_args(["remove"])
         self.assertEqual(parsed.provider_repository, MOD.REPOSITORY)
         self.select_new()
-        self.assertEqual(MOD.normalize_repository_url("git@github.com:WsprryPi/RP1-GPIO-CLK-DKMS.git"), MOD.REPOSITORY_URL)
-        self.assertNotEqual(MOD.normalize_repository_url("git@github.com:WsprryPi/RP1-GPCLK-DKMS.git"), MOD.REPOSITORY_URL)
+        self.assertEqual(MOD.normalize_repository_url("git@github.com:WsprryPi/RP1-GPCLK-DKMS.git"), MOD.REPOSITORY_URL)
+        self.assertNotEqual(MOD.normalize_repository_url("git@github.com:WsprryPi/RP1-GPIO-CLK-DKMS.git"), MOD.REPOSITORY_URL)
         with self.assertRaises(MOD.ContractError): MOD.configure_provider_repository("attacker/provider")
 
     def test_original_ownership_is_preserved_under_new_selection(self):
@@ -222,41 +236,73 @@ class RepositoryAuthorityTests(RunnerFixtures, unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
 
 
+    def test_release_repository_requires_exact_name_and_numeric_id(self):
+        client = MOD.GitHubClient()
+        with mock.patch.object(client, 'json') as read:
+            read.return_value = dict(full_name=MOD.REPOSITORY, id=MOD.REPOSITORY_ID)
+            client.verify_authority()
+            for field, value in [('id', 1), ('id', str(MOD.REPOSITORY_ID)),
+                                 ('full_name', 'WsprryPi/RP1-GPIO-CLK-DKMS')]:
+                read.return_value = dict(full_name=MOD.REPOSITORY, id=MOD.REPOSITORY_ID)
+                read.return_value[field] = value
+                with self.assertRaises(MOD.ContractError):
+                    client.verify_authority()
+
+    def test_historical_tags_are_never_candidates(self):
+        for tag in ('v1.0.0', 'v1.0.0-conflict', 'v1.0.1-conflict', 'v1.1.5', '2.0.0'):
+            with self.subTest(tag=tag):
+                self.assertFalse(MOD.release_candidate(release(tag)))
+                with self.assertRaises(MOD.ContractError):
+                    MOD.source_selector('release:' + tag, 'explicit-source')
+        with self.assertRaises(MOD.ContractError):
+            MOD.select_release([release('v1.0.0'), release('v1.0.0-conflict')])
+
+    def test_unverified_ancestry_stops_before_selected_code(self):
+        commit = 'a' * 40
+        command = ('git', '--no-replace-objects', '-C', '/fixture', 'merge-base',
+                   '--is-ancestor', MOD.INTEGRATION_BASE, commit)
+        for status in (1, 128):
+            runner = self.runner({command: MOD.CommandResult('', '', status)})
+            with self.assertRaisesRegex(MOD.ContractError, 'ancestry'):
+                MOD.require_compatible_runtime_source(pathlib.Path('/fixture'), commit, runner)
+
     def test_ordinary_releases_and_incomplete_inputs(self):
         self.select_new()
         for value in (None, False, True):
-            item = release("v1.0.0")
+            item = release("v2.0.0")
             if value is None: item.pop("immutable")
             else: item["immutable"] = value
             self.assertTrue(MOD.release_candidate(item))
-        self.assertTrue(MOD.release_candidate(release("v1.0.0-rc.1", prerelease=True)))
-        for item in (release("v1.0.0", draft=True),
-                     release("v1.0.0", complete=False)):
+        self.assertTrue(MOD.release_candidate(release("v2.0.0-rc.1", prerelease=True)))
+        for item in (release("v2.0.0", draft=True),
+                     release("v2.0.0", complete=False)):
             self.assertFalse(MOD.release_candidate(item))
         with self.assertRaises(MOD.ContractError): MOD.select_release([])
-        duplicate = release("v1.0.0")
+        duplicate = release("v2.0.0")
         duplicate["assets"].append(duplicate["assets"][0])
         with self.assertRaises(MOD.ContractError): MOD.release_candidate(duplicate)
 
-    def test_contract_replaces_old_ancestry_without_fallback(self):
+    def test_source_requires_ancestry_and_contract_without_fallback(self):
         self.select_new()
         source = pathlib.Path("/fixture/source"); commit = "a"*40
-        command = ("git", "-C", str(source), "show", commit+":release/wsprrypi-consumer-contract.json")
-        good = {"providerRepository": MOD.REPOSITORY,
+        good = {"providerRepository": MOD.REPOSITORY, "providerRepositoryId": MOD.REPOSITORY_ID,
                 "runtimeBinding": MOD.RUNTIME_BINDING_CONTRACT,
                 "runtimeReadiness": MOD.RUNTIME_READINESS_CONTRACT,
                 "runtimeUpdate": MOD.RUNTIME_UPDATE_CONTRACT}
-        runner = self.runner({command: MOD.CommandResult(json.dumps(good), "", 0)})
+        runner = self.source_runner(source, commit, json.dumps(good))
         MOD.require_compatible_runtime_source(source, commit, runner)
+        runner = self.source_runner(source, commit, json.dumps(good), "1.0.0")
+        with self.assertRaisesRegex(MOD.ContractError, "historical"):
+            MOD.require_compatible_runtime_source(source, commit, runner)
         for field in good:
             changed = dict(good); changed[field] = "wrong"
-            runner = self.runner({command: MOD.CommandResult(json.dumps(changed), "", 0)})
+            runner = self.source_runner(source, commit, json.dumps(changed))
             with self.assertRaises(MOD.ContractError): MOD.require_compatible_runtime_source(source, commit, runner)
         for raw in ("[]", "invalid"):
-            runner = self.runner({command: MOD.CommandResult(raw, "", 0)})
+            runner = self.source_runner(source, commit, raw)
             with self.assertRaises(MOD.ContractError): MOD.require_compatible_runtime_source(source, commit, runner)
         duplicate = json.dumps(good)[:-1] + ', "runtimeBinding": "' + MOD.RUNTIME_BINDING_CONTRACT + '"}'
-        runner = self.runner({command: MOD.CommandResult(duplicate, "", 0)})
+        runner = self.source_runner(source, commit, duplicate)
         with self.assertRaisesRegex(MOD.ContractError, "duplicate JSON field"):
             MOD.require_compatible_runtime_source(source, commit, runner)
 
@@ -292,9 +338,9 @@ class CurrentDefaultTests(unittest.TestCase):
     def test_exact_prerelease_plan_downloads_the_requested_publication(self):
         with tempfile.TemporaryDirectory() as raw:
             state=pathlib.Path(raw).resolve();state.chmod(0o700)
-            publication=release('v1.0.0-rc.1',prerelease=True)
-            selected={'channel':'release','tag':'v1.0.0-rc.1','commit':'a'*40,
-                      'manifest':{'productVersion':'1.0.0-rc.1'},'checkout':{'path':str(ROOT)}}
+            publication=release('v2.0.0-rc.1',prerelease=True)
+            selected={'channel':'release','tag':'v2.0.0-rc.1','commit':'a'*40,
+                      'manifest':{'productVersion':'2.0.0-rc.1'},'checkout':{'path':str(ROOT)}}
             client=mock.Mock();client.json.return_value=publication
             with mock.patch.object(MOD,'detect_platform',return_value={'automaticEligible':True}), \
                  mock.patch.object(MOD,'runtime_residue_inventory',return_value=[]), \
@@ -303,11 +349,11 @@ class CurrentDefaultTests(unittest.TestCase):
                  mock.patch.object(MOD,'prepare_development') as development, \
                  mock.patch.object(MOD,'record_digest',return_value=None),mock.patch.object(MOD,'render_plan'):
                 self.assertEqual(MOD.main(['prepare','--state-dir',str(state),'--record',str(state/'record.json'),
-                    '--source-policy','production','--install','true','--source','release:v1.0.0-rc.1']),0)
-            client.json.assert_called_once_with(MOD.API_BASE+'/releases/tags/v1.0.0-rc.1')
+                    '--source-policy','production','--install','true','--source','release:v2.0.0-rc.1']),0)
+            client.json.assert_called_once_with(MOD.API_BASE+'/releases/tags/v2.0.0-rc.1')
             self.assertEqual(download.call_args.kwargs,{'release':publication})
             development.assert_not_called()
-            self.assertEqual(MOD.load_plan(state)['resolved']['tag'],'v1.0.0-rc.1')
+            self.assertEqual(MOD.load_plan(state)['resolved']['tag'],'v2.0.0-rc.1')
 
     def test_operational_cli_refuses_old_repository(self):
         with mock.patch.object(MOD.sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit) as stopped:
@@ -319,22 +365,24 @@ class CurrentDefaultTests(unittest.TestCase):
             state = pathlib.Path(raw).resolve()
             state.chmod(0o700)
             selected = {'channel': 'release', 'commit': 'a'*40,
-                        'manifest': {'productVersion': '1.0.0-rc.1'}, 'checkout': {'path': str(ROOT)}}
+                        'manifest': {'productVersion': '2.0.0-rc.1'}, 'checkout': {'path': str(ROOT)}}
             with mock.patch.object(MOD, 'detect_platform', return_value={'automaticEligible': True}), \
                  mock.patch.object(MOD, 'runtime_residue_inventory', return_value=[]), \
                  mock.patch.object(MOD, 'prepare_development', return_value=selected) as source, \
+                 mock.patch.object(MOD.GitHubClient, 'verify_authority') as authority, \
                  mock.patch.object(MOD, 'download_release', return_value=selected) as release_download, \
                  mock.patch.object(MOD, 'record_digest', return_value=None), \
                  mock.patch.object(MOD, 'render_plan'):
                 self.assertEqual(MOD.main(['prepare', '--state-dir', str(state), '--record', str(state/'installation.json'),
                     '--source-policy', 'development', '--install', 'true']), 0)
             source.assert_not_called()
+            authority.assert_called_once()
             release_download.assert_called_once()
             plan = MOD.load_plan(state)
             self.assertEqual(plan['providerRepository'], MOD.REPOSITORY)
             self.assertEqual(plan['resolved'], selected)
-            self.assertEqual(MOD.REPOSITORY, MOD.REPOSITORY)
-            self.assertEqual(MOD.REPOSITORY_URL, 'https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git')
+            self.assertEqual(MOD.REPOSITORY, "WsprryPi/RP1-GPCLK-DKMS")
+            self.assertEqual(MOD.REPOSITORY_URL, 'https://github.com/WsprryPi/RP1-GPCLK-DKMS.git')
             self.assertEqual(MOD.source_selector('auto', 'production'), ('release', None))
 
     def test_missing_production_release_does_not_fall_back_to_development(self):
@@ -406,13 +454,12 @@ class ReleaseTests(RunnerFixtures, unittest.TestCase):
                  mock.patch.object(MOD, "runtime_source_interface") as interface, \
                  mock.patch.object(MOD, "development_identity", return_value={"version": "2.1.0"}), \
                  mock.patch.object(MOD, "runtime_source_identity") as identity:
-                contract={"providerRepository": MOD.REPOSITORY,
+                contract={"providerRepository": MOD.REPOSITORY, "providerRepositoryId": MOD.REPOSITORY_ID,
                           "runtimeBinding":MOD.RUNTIME_BINDING_CONTRACT,
                           "runtimeReadiness":MOD.RUNTIME_READINESS_CONTRACT,
                           "runtimeUpdate":MOD.RUNTIME_UPDATE_CONTRACT}
-                resolved = MOD.download_release(state, Client(), self.runner({
-                    ("git","-C",str(state/"source"),"show","a"*40+":release/wsprrypi-consumer-contract.json"):
-                        MOD.CommandResult(json.dumps(contract),"",0)}))
+                runner = self.source_runner(state / "source", "a"*40, json.dumps(contract), "2.1.0")
+                resolved = MOD.download_release(state, Client(), runner)
             clone.assert_called_once_with(state, "commit", "a" * 40, mock.ANY)
             interface.assert_called_once_with(state / "source", mock.ANY)
             identity.assert_called_once_with(state / "source", "2.1.0")
@@ -421,26 +468,26 @@ class ReleaseTests(RunnerFixtures, unittest.TestCase):
 
     def test_semantic_ordering_and_exclusions(self):
         selected = MOD.select_release([
-            release("v1.9.9"), release("v1.10.0"), release("v9.0.0", draft=True),
-            release("v1.10.0-rc.1", prerelease=True), release("latest"), release("v7.0.0", complete=False),
+            release("v2.9.9"), release("v2.10.0"), release("v9.0.0", draft=True),
+            release("v2.10.0-rc.1", prerelease=True), release("latest"), release("v7.0.0", complete=False),
         ])
-        self.assertEqual(selected["tag_name"], "v1.10.0")
+        self.assertEqual(selected["tag_name"], "v2.10.0")
 
     def test_prereleases_use_semver_precedence_and_auto_selects_releases(self):
-        selected = MOD.select_release([release('v0.9.0'),release('v1.0.0-rc.2',prerelease=True),
-            release('v1.0.0-rc.10',prerelease=True),release('v1.0.0-rc.01',prerelease=True)])
-        self.assertEqual(selected['tag_name'],'v1.0.0-rc.10')
-        self.assertEqual(MOD.select_release([selected,release('v1.0.0')])['tag_name'],'v1.0.0')
+        selected = MOD.select_release([release('v0.9.0'),release('v2.0.0-rc.2',prerelease=True),
+            release('v2.0.0-rc.10',prerelease=True),release('v2.0.0-rc.01',prerelease=True)])
+        self.assertEqual(selected['tag_name'],'v2.0.0-rc.10')
+        self.assertEqual(MOD.select_release([selected,release('v2.0.0')])['tag_name'],'v2.0.0')
         for channel in ('development','production'):
             self.assertEqual(MOD.source_selector('auto',channel),('release',None))
-        self.assertEqual(MOD.source_selector('release:v1.0.0-rc.1','production'),('release','v1.0.0-rc.1'))
+        self.assertEqual(MOD.source_selector('release:v2.0.0-rc.1','production'),('release','v2.0.0-rc.1'))
 
     def test_release_without_required_manifest_is_not_eligible(self):
         with self.assertRaisesRegex(MOD.ContractError, "no eligible"):
             MOD.select_release([release("v2.0.0", complete=False)])
 
     def test_selected_highest_corruption_does_not_fallback(self):
-        selected = MOD.select_release([release("v2.0.0"), release("v1.9.0")])
+        selected = MOD.select_release([release("v2.0.0"), release("v2.0.0-rc.1")])
         self.assertEqual(selected["tag_name"], "v2.0.0")
         broken = valid_manifest("2.0.0", "d" * 40)
         broken["repository"] = "attacker/repository"
@@ -514,7 +561,7 @@ class ReleaseTests(RunnerFixtures, unittest.TestCase):
 
         with mock.patch.object(MOD.urllib.request, "urlopen", side_effect=fake_open):
             value = MOD.GitHubClient("secret-token").bytes(
-                "https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS/releases/download/v2.1.0/file.deb",
+                "https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/download/v2.1.0/file.deb",
                 allow_asset_redirect=True,
             )
         self.assertEqual(value, b"ok")
@@ -587,7 +634,8 @@ class CheckoutTests(RunnerFixtures, unittest.TestCase):
     def test_clean_checkout_acceptance(self):
         identity = MOD.validate_checkout(str(self.repo), MOD.Runner())
         self.assertRegex(identity["commit"], r"^[0-9a-f]{40}$")
-        self.assertEqual(MOD.revalidate_checkout(identity, MOD.Runner()), self.repo)
+        with self.assertRaisesRegex(MOD.ContractError, "ancestry"):
+            MOD.revalidate_checkout(identity, MOD.Runner())
 
     def test_dirty_untracked_relative_symlink_and_unrelated_refused(self):
         (self.repo / "untracked").write_text("x")
@@ -1376,15 +1424,15 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
     def runtime_update_record(self):
         return {
             "schema": MOD.RECORD_SCHEMA, "channel": "development",
-            "sourceCommit": "a" * 40, "productVersion": "1.0.0",
+            "sourceCommit": "a" * 40, "productVersion": "2.0.0",
             "runtime": {
                 "readinessContract": MOD.RUNTIME_READINESS_CONTRACT,
                 "bindingSha256": "b" * 64, "artifactSetSha256": "c" * 64,
-                "sourceCommit": "a" * 40, "productVersion": "1.0.0",
+                "sourceCommit": "a" * 40, "productVersion": "2.0.0",
                 "targetKernel": MOD.platform.release(),
                 "compatibilityIdentities": {
-                    "gpio4": "v1.0.0-rp1-gpio4",
-                    "gpio20": "v1.0.0-rp1-gpio20",
+                    "gpio4": "v2.0.0-rp1-gpio4",
+                    "gpio20": "v2.0.0-rp1-gpio20",
                 },
                 "deploymentPlanSha256": "d" * 64,
                 "activationPlanSha256": "e" * 64,
@@ -1524,7 +1572,7 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
 
     def test_release_receipt_does_not_require_development_rollback_metadata(self):
         record = self.runtime_update_record(); record['channel'] = 'release'
-        record['manifest'] = {'productVersion': '1.0.0'}
+        record['manifest'] = {'productVersion': '2.0.0'}
         value = {'schemaVersion': 1, 'contract': MOD.RUNTIME_UPDATE_CONTRACT,
                  'operation': 'installation-status', 'status': 'neutral_ready',
                  'receipt': record['runtime']}
@@ -1563,14 +1611,14 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
             self.assertNotIn("runtime", replacement)
 
 
-    def test_candidate_prepares_v111_saved_gpio_and_surfaces_post_stop_refusal(self):
+    def test_candidate_prepares_managed_saved_gpio_and_surfaces_post_stop_refusal(self):
         import check_runtime_provider as fixture
         provider = fixture.provider
-        source = '90f206afd7aaa59411cba40688f0178db8cfe256'
+        source = 'a'*40
         candidate = ROOT / 'scripts/runtime_provider.py'
         for backend, route, drift in (('gpio', 'gpio4', False), ('si5351', None, False), ('gpio', 'gpio4', True)):
             with self.subTest(backend=backend, drift=drift), contextlib.ExitStack() as stack:
-                host = fixture.RemovalHost(activated=True, source_commit=source, product_version='1.1.1')
+                host = fixture.RemovalHost(activated=True, source_commit=source)
                 receipt = provider.installation_status(host)['receipt']
                 record = {'schema': MOD.RECORD_SCHEMA, 'channel': 'development',
                     'sourceCommit': source, 'productVersion': receipt['productVersion'], 'runtime': receipt}
@@ -1750,7 +1798,7 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
         self.assertEqual(runner.passthrough_calls, apt_calls)
         recorded = json.loads(self.record.read_text())
         self.assertEqual(recorded["schema"], MOD.RECORD_SCHEMA)
-        self.assertEqual(recorded["owner"], "RP1-GPIO-CLK-DKMS")
+        self.assertEqual(recorded["owner"], "RP1-GPCLK-DKMS")
         self.assertEqual(recorded["moduleArtifacts"][0]["sha256"], digest(b"module"))
 
     def test_dry_run_plan_cannot_be_applied(self):
@@ -1805,9 +1853,9 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
             "--source", "devel", "--source-policy", "development",
             "--model-file", str(model), "--compatible-file", str(compatible),
         ])
-        owned = {"schema": MOD.RECORD_SCHEMA, "client":"standalone", "channel":"development", "productVersion":"0.0.1", "sourceCommit":"a"*40}
+        owned = {"schema": MOD.RECORD_SCHEMA, "client":"standalone", "channel":"development", "productVersion":"2.0.0", "sourceCommit":"a"*40}
         resolved = {"channel": "development", "commit": "a" * 40,
-                    "version": '0.0.1', "sourceTree": "b" * 40,
+                    "version": '2.0.0', "sourceTree": "b" * 40,
                     "uapiSha256": "c" * 64, "checkout": {"path": str(ROOT)}}
         with mock.patch.object(
                 MOD, "runtime_residue_inventory",
@@ -1866,9 +1914,9 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
             (bundle / name).write_bytes(("# fixture: " + destination + "\n").encode())
         binding = {
             "schemaVersion": 1, "contract": MOD.RUNTIME_BINDING_CONTRACT,
-            "productVersion": "1.0.0",
+            "productVersion": "2.0.0",
             "compatibilityIdentities": {
-                "gpio4": "v1.0.0-rp1-gpio4", "gpio20": "v1.0.0-rp1-gpio20"},
+                "gpio4": "v2.0.0-rp1-gpio4", "gpio20": "v2.0.0-rp1-gpio20"},
             "sourceCommit": "a" * 40, "kernel": kernel, "files": file_digests,
             "externalFiles": {str(companion): digest(companion.read_bytes())},
             "uapiSha256": {
@@ -1891,19 +1939,19 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
                 "installedFileSha256": digest(actual.read_bytes()),
                 "decompressedElfSha256": digest(payload),
                 "compression": compression, "buildNoteSha256": note,
-                "version": "1.0.0", "kernel": kernel,
+                "version": "2.0.0", "kernel": kernel,
             }
         binding["modules"] = modules
         binding["artifactSetSha256"] = digest(MOD.canonical(binding))
         (bundle / "binding.json").write_text(json.dumps(binding))
-        resolved = {"channel": "development", "commit": "a" * 40, "version": "1.0.0"}
+        resolved = {"channel": "development", "commit": "a" * 40, "version": "2.0.0"}
         with mock.patch.object(MOD.platform, "release", return_value=kernel):
             result = MOD.validate_runtime_bundle(bundle, resolved, companion, self.root)
         self.assertEqual(result["artifactSetSha256"], binding["artifactSetSha256"])
 
         legacy_binding = dict(binding)
         legacy_binding["compatibilityIdentities"] = {
-            "gpio4": "v1.0.0-pi5-gpio4", "gpio20": "v1.0.0-pi5-gpio20",
+            "gpio4": "v2.0.0-pi5-gpio4", "gpio20": "v2.0.0-pi5-gpio20",
         }
         (bundle / "binding.json").write_text(json.dumps(legacy_binding))
         with mock.patch.object(MOD.platform, "release", return_value=kernel):
@@ -1925,20 +1973,20 @@ class ApplyPolicyTests(RunnerFixtures, unittest.TestCase):
                 bundle, {"runtime_provider.py"})
 
     def test_neutral_runtime_activation_records_reviewed_identity(self):
-        resolved = {"channel": "development", "commit": "a" * 40, "version": "1.0.0"}
+        resolved = {"channel": "development", "commit": "a" * 40, "version": "2.0.0"}
         MOD.atomic_json(self.state / "plan.json", {
             "schema": MOD.STATE_SCHEMA, "providerRepository": MOD.REPOSITORY, "dryRun": False,
             "decision": {"install": True}, "resolved": resolved,
         })
         owned = {
             "schema": MOD.RECORD_SCHEMA, "channel": "development",
-            "sourceCommit": "a" * 40, "productVersion": "1.0.0",
+            "sourceCommit": "a" * 40, "productVersion": "2.0.0",
         }
         identity = mock.Mock(st_dev=1, st_ino=2)
         binding = {
             "artifactSetSha256": "b" * 64,
             "compatibilityIdentities": {
-                "gpio4": "v1.0.0-rp1-gpio4", "gpio20": "v1.0.0-rp1-gpio20",
+                "gpio4": "v2.0.0-rp1-gpio4", "gpio20": "v2.0.0-rp1-gpio20",
             },
             "files": {"/bound/runtime": "c" * 64},
         }
@@ -2089,10 +2137,10 @@ def write_record(path, value):
     path.chmod(0o600)
 
 
-def development_record(version: str = "1.0.0") -> dict[str, object]:
+def development_record(version: str = "2.0.0") -> dict[str, object]:
     return {
         "schema": MOD.RECORD_SCHEMA, "repository": MOD.REPOSITORY,
-        "owner": "RP1-GPIO-CLK-DKMS", "channel": "development",
+        "owner": "RP1-GPCLK-DKMS", "channel": "development",
         "installationMethod": "upstream-development-rollback",
         "sourceCommit": "a" * 40, "productVersion": version,
         "sourceTree": "b" * 40, "uapiSha256": "c" * 64,
@@ -2115,7 +2163,7 @@ def development_record(version: str = "1.0.0") -> dict[str, object]:
 def release_record() -> dict[str, object]:
     return {
         "schema": MOD.RECORD_SCHEMA, "repository": MOD.REPOSITORY,
-        "owner": "RP1-GPIO-CLK-DKMS", "channel": "release",
+        "owner": "RP1-GPCLK-DKMS", "channel": "release",
         "installationMethod": "debian-package", "tag": "v2.1.0",
         "sourceCommit": "a" * 40, "manifest": valid_manifest(),
         "moduleArtifacts": [{
@@ -2285,10 +2333,10 @@ class PassiveReleasePreparationTests(RunnerFixtures, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.root = temporary_root(self, 'rp1-passive-predecessor-').resolve()
-        self.version = '1.0.0-rc.2'
+        self.version = '2.0.0-rc.2'
         self.manifest = valid_manifest(self.version)
-        self.manifest['debianVersion'] = '1.0.0~rc.2-1'
-        self.manifest['package']['filename'] = MOD.package_filename('1.0.0~rc.2-1')
+        self.manifest['debianVersion'] = '2.0.0~rc.2-1'
+        self.manifest['package']['filename'] = MOD.package_filename('2.0.0~rc.2-1')
         names = ['usr/lib/systemd/system/rp1-gpclk-route-manager.socket',
                  'usr/lib/systemd/system/rp1-gpclk-route-manager@.service',
                  'usr/lib/rp1-gpclk-dkms/overlays/rp1-gpclk-gpio4.dtbo',
@@ -2310,8 +2358,8 @@ class PassiveReleasePreparationTests(RunnerFixtures, unittest.TestCase):
                       'moduleArtifacts': MOD.module_artifacts(self.root)}
         self.record = self.root/'record.json'; write_record(self.record, self.owned)
         self.responses = {
-            ('dpkg-query', '-W', '-f=${Status}\n${Version}\n', MOD.PACKAGE_NAME): MOD.CommandResult('install ok installed\n1.0.0~rc.2-1\n', '', 0),
-            ('dkms', 'status', '-m', MOD.DKMS_NAME): MOD.CommandResult('rp1-gpclk-dkms/1.0.0-rc.2, fixture, aarch64: installed\n', '', 0),
+            ('dpkg-query', '-W', '-f=${Status}\n${Version}\n', MOD.PACKAGE_NAME): MOD.CommandResult('install ok installed\n2.0.0~rc.2-1\n', '', 0),
+            ('dkms', 'status', '-m', MOD.DKMS_NAME): MOD.CommandResult('rp1-gpclk-dkms/2.0.0-rc.2, fixture, aarch64: installed\n', '', 0),
         }
         for name in (MOD.MODULE_NAME, MOD.CONTROLLER_MODULE_NAME):
             for kernel in {MOD.platform.release(), 'fixture'}:
@@ -2326,8 +2374,8 @@ class PassiveReleasePreparationTests(RunnerFixtures, unittest.TestCase):
         state = self.root/'state'; state.mkdir(mode=0o700)
         MOD.atomic_json(state/'plan.json', {
             'schema': MOD.STATE_SCHEMA, 'providerRepository': MOD.REPOSITORY, 'dryRun': False,
-            'decision': {'install': True}, 'resolved': {'channel': 'release', 'tag': 'v1.0.0',
-            'commit': 'f'*40, 'manifest': valid_manifest('1.0.0')}})
+            'decision': {'install': True}, 'resolved': {'channel': 'release', 'tag': 'v2.0.0',
+            'commit': 'f'*40, 'manifest': valid_manifest('2.0.0')}})
         args = fixture_args(['prepare-runtime-update', '--state-dir', str(state), '--record', str(self.record)])
         before = self.record.read_bytes(); original = MOD.verify_passive_release_runtime
         runner = self.runner(self.responses)
@@ -2520,14 +2568,14 @@ class RemovalPolicyTests(RunnerFixtures, unittest.TestCase):
 
     def test_partial_or_uncertain_provider_cannot_retire_stale_record(self):
         cases = {
-            "package": {"package": MOD.CommandResult("install ok installed\n1.0.0\n", "", 0)},
-            "dkms": {"dkms": MOD.CommandResult("rp1-gpclk-dkms/1.0.0: added\n", "", 0)},
+            "package": {"package": MOD.CommandResult("install ok installed\n2.0.0\n", "", 0)},
+            "dkms": {"dkms": MOD.CommandResult("rp1-gpclk-dkms/2.0.0: added\n", "", 0)},
             "package-error": {"package": MOD.CommandResult("", "query failed", 2)},
             "dkms-error": {"dkms": MOD.CommandResult("", "query failed", 1)},
         }
         paths = (
             "usr/lib/rp1-gpclk-dkms/runtime_provider.py",
-            "usr/src/rp1-gpclk-dkms-1.0.0/dkms.conf",
+            "usr/src/rp1-gpclk-dkms-2.0.0/dkms.conf",
             "lib/modules/fixture/updates/dkms/rp1_gpclk_dkms.ko",
             "lib/modules/fixture/updates/dkms/rp1_route_controller.ko",
             "boot/firmware/overlays/rp1-gpclk-gpio4.dtbo",
@@ -2626,7 +2674,7 @@ class RemovalPolicyTests(RunnerFixtures, unittest.TestCase):
             MOD.validate_development_rollback_authority(record,self.root)
         record['compatibilityIdentity']=MOD.development_compatibility(record['productVersion'])
         self.assertEqual(MOD.validate_development_rollback_authority(record, self.root), (entrypoint, rollback))
-        record["productVersion"] = "1.0.0"
+        record["productVersion"] = "2.0.0"
         with self.assertRaisesRegex(MOD.ContractError, "compatibility identity"):
             MOD.validate_development_rollback_authority(record, self.root)
 
@@ -2664,7 +2712,7 @@ class RemovalPolicyTests(RunnerFixtures, unittest.TestCase):
         self.assertTrue(target.exists())
 
     def test_missing_ownership_preserves_an_existing_provider(self):
-        source = self.root / "usr/src/rp1-gpclk-dkms-1.0.0"
+        source = self.root / "usr/src/rp1-gpclk-dkms-2.0.0"
         source.mkdir(parents=True)
         stdout = io.StringIO()
         with mock.patch.object(MOD.sys, "stdout", stdout):
@@ -2892,12 +2940,26 @@ class RemovalPolicyTests(RunnerFixtures, unittest.TestCase):
         self.assertFalse(self.record.exists())
 
 
-    def test_rp1_dkms_001_runtime_removal_uses_its_owning_rollback(self):
-        self.addCleanup(MOD.configure_provider_repository, MOD.REPOSITORY)
-        MOD.configure_provider_repository(MOD.REPOSITORY)
-        record = development_record('0.0.1')
-        with mock.patch(__name__ + '.development_record', return_value=record):
-            self.test_owned_runtime_uninstall_recovers_before_dkms_rollback()
+    def test_mixed_receipts_are_refused_without_rewriting_evidence(self):
+        development = development_record()
+        development['compatibilityIdentity'] = MOD.development_compatibility('1.0.0')
+        released = release_record()
+        released['manifest']['repository'] = 'WsprryPi/RP1-GPIO-CLK-DKMS'
+        for record in (development, released, dict(release_record(), tag='v1.0.0-conflict'),
+                       dict(release_record(), sourceCommit='b'*40)):
+            write_record(self.record, record)
+            before = self.record.read_bytes()
+            self.assertIsNone(MOD.load_ownership_record(self.record)[0])
+            self.assertEqual(self.record.read_bytes(), before)
+
+    def test_previous_authorities_are_never_adopted(self):
+        for repo in ('RP1-GPCLK-DKMS', 'RP1-GPIO-CLK-DKMS', 'RP1-GPIOCLK-DKMS'):
+            record = development_record('1.0.0')
+            record.update(repository='WsprryPi/' + repo, owner=repo)
+            write_record(self.record, record)
+            before = self.record.read_bytes()
+            self.assertIsNone(MOD.load_ownership_record(self.record)[0])
+            self.assertEqual(self.record.read_bytes(), before)
 
 
 class InstallerMigrationTests(RunnerFixtures, unittest.TestCase):
@@ -2932,7 +2994,7 @@ class InstallerMigrationTests(RunnerFixtures, unittest.TestCase):
         args.command = 'prepare-runtime-update'
         with mock.patch.object(MOD, 'load_ownership_record') as ownership, \
              mock.patch.object(MOD, 'recover_and_remove_owned_runtime') as effects:
-            with self.assertRaisesRegex(MOD.ContractError, 'not valid SemVer'):
+            with self.assertRaisesRegex(MOD.ContractError, 'invalid semantic version'):
                 MOD.prepare_runtime_update(args, self.runner())
         ownership.assert_not_called(); effects.assert_not_called()
 
@@ -3228,13 +3290,14 @@ class InstallerMigrationTests(RunnerFixtures, unittest.TestCase):
 
 
     def test_same_version_development_source_change_retains_immutable_recovery(self):
-        self.check_same_version_source_update('0.0.1')
+        self.check_same_version_source_update('2.0.0')
 
-    def test_rp1_dkms_001_source_update_retains_recovery_before_removal(self):
-        self.addCleanup(MOD.configure_provider_repository, MOD.REPOSITORY)
-        MOD.configure_provider_repository(MOD.REPOSITORY)
-        self.selected['version'] = '0.0.1'
-        self.check_same_version_source_update('0.0.1')
+    def test_historical_plan_rejected_before_removal(self):
+        args = self.plan(dict(self.selected, version='1.1.5'))
+        with mock.patch.object(MOD, 'remove_owned_provider') as remove:
+            with self.assertRaisesRegex(MOD.ContractError, 'historical'):
+                MOD.apply(args, self.runner())
+            remove.assert_not_called()
 
     def check_same_version_source_update(self, version):
         self.selected['version']=version
@@ -3351,7 +3414,8 @@ class TerminalRetirementTests(unittest.TestCase):
         (source/'owned').write_text('source');(source/'owned').chmod(0o600)
         manifest={'schema':workflow.SCHEMA,'classification':'source-development','qualification':False,
                   'moduleName':workflow.CANONICAL_MODULE,'dkmsName':workflow.PACKAGE,
-                  'renderedVersion':'1.0.0','renderedInventory':workflow.inventory(source,['owned'])}
+                  'repositoryUrl':MOD.REPOSITORY_URL,
+                  'renderedVersion':'2.0.0','renderedInventory':workflow.inventory(source,['owned'])}
         write_record(source/'DEVELOPMENT_MANIFEST.json',manifest)
         write_record(self.proof,{**development_record(),'client':'WsprryPi/WsprryPi','upstreamEvidence':str(evidence)})
         foreign=evidence/'operator.txt';foreign.write_text('keep');foreign.chmod(0o600)

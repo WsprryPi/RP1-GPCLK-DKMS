@@ -5,10 +5,11 @@
 ## Purpose and authority
 
 This document defines the engineering, ownership, safety, compatibility,
-packaging, and release contract for `WsprryPi/RP1-GPIO-CLK-DKMS`.
+packaging, and release contract for `WsprryPi/RP1-GPCLK-DKMS`.
 
-The sole supported repository authority is `WsprryPi/RP1-GPIO-CLK-DKMS`.
-Repository aliases and predecessor receipt adoption are unsupported.
+The sole supported repository authority is `WsprryPi/RP1-GPCLK-DKMS`.
+The [provider lifecycle](provider-lifecycle.md) defines the source and release
+boundary. Repository aliases and historical receipt adoption are unsupported.
 
 This repository is authoritative for the kernel module, canonical UAPI,
 device-tree overlays, DKMS packaging, module lifecycle tooling, compatibility
@@ -570,7 +571,7 @@ socket, and application are all verified inactive and inhibited. This remains
 retryable when the recovered activation journal is archived or an interrupted
 retirement has removed only an ordered prefix of dependent journals.
 Applications use the versioned [update preparation contract](runtime-update.md)
-for provider recovery and inverse deployment. The provider binds current application intent before disrupting service and retains that capture across retries through verified restoration. For an attributable v1.1.1 installation already recovered behind its inhibitor without an update checkpoint, preparation binds the complete recovered journal chain to a keep-stopped disposition and releases the owned inhibitor after inverse deployment. WsprryPi owns the subsequent service start. The retained deployment continues to identify the inverse file operation. The provider interprets sessions,
+for provider recovery and inverse deployment. The provider binds current application intent before disrupting service and retains that capture across retries through verified restoration. Inhibition without a verified update checkpoint blocks automatic recovery. The retained deployment continues to identify the inverse file operation. The provider interprets sessions,
 generations, journals and interrupted removal; applications retain version
 selection, installation provenance, configuration and service orchestration.
 The update contract also exposes a provider-validated installation receipt.

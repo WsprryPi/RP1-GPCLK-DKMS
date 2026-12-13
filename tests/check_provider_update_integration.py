@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise the actual provider/installer JSON boundary without hardware.
 
-Pass an explicit RP1-GPIO-CLK-DKMS checkout. Only its offline test adapters run.
+Pass an explicit RP1-GPCLK-DKMS checkout. Only its offline test adapters run.
 """
 import contextlib
 import importlib.util
@@ -122,12 +122,11 @@ class ContractTests(unittest.TestCase):
                     self.assertIn("update-execute", runner.calls)
                     self.assertTrue(set(runner.calls) <= {"capabilities", "update-plan", "update-execute"})
 
-    def test_interrupted_v112_release_retries_from_neutral_restored(self):
-        host = provider_fixture.RemovalHost(activated=True, source_commit=provider.runtime_binding.V112_SOURCE,
-                                           product_version='1.1.2')
+    def test_interrupted_managed_release_retries_from_neutral_restored(self):
+        host = provider_fixture.RemovalHost(activated=True, source_commit='a'*40)
         receipt = provider.installation_status(host)['receipt']
         record = {'schema': installer.RECORD_SCHEMA, 'channel': 'release',
-                  'sourceCommit': receipt['sourceCommit'], 'manifest': {'productVersion': '1.1.2'},
+                  'sourceCommit': receipt['sourceCommit'], 'manifest': {'productVersion': receipt['productVersion']},
                   'runtime': receipt}
         host.fixture.Tests().recovered_route(host.system, removal=True)
         application = host.system.records['application.json']
@@ -151,53 +150,9 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(host.update_absent())
             self.assertFalse(host.system.consumer)
 
-    def test_ordinary_caller_recovers_inhibited_v111_with_and_without_mask(self):
-        for mask in (None, 'masked', 'masked-runtime'):
-            with self.subTest(mask=mask):
-                host = provider_fixture.RemovalHost(activated=True,
-                    source_commit=provider.runtime_binding.V111_SOURCE, product_version='1.1.1')
-                receipt = provider.installation_status(host)['receipt']
-                record = {'schema': installer.RECORD_SCHEMA, 'channel': 'release',
-                          'sourceCommit': receipt['sourceCommit'],
-                          'manifest': {'productVersion': '1.1.1'}, 'runtime': receipt}
-                provider_fixture.interrupted_v111_update(host)
-                system = host.system
-                if mask:
-                    system.app.update(administratorMasked=True)
-                    system.app['service'].update(LoadState='masked', UnitFileState=mask)
-                def service(unit, read=system.service):
-                    value = read(unit)
-                    if mask and unit == provider.activation.APPLICATION_UNIT:
-                        value.update(enabled=mask, fragment='/dev/null')
-                    return value
-                companion = dict(system.app['companion'])
-                runner = PublicRunner(host)
-                output = io.StringIO()
-                with mock.patch.object(system, 'service', service), \
-                     mock.patch.object(installer, 'require_unchanged_ownership'), \
-                     mock.patch.object(installer, 'remove_empty_runtime_dropin'), \
-                     contextlib.redirect_stdout(output):
-                    def reinstall(client):
-                        installer.recover_and_remove_owned_runtime(Path('/fixture/record.json'), record,
-                            object(), client, PROVIDER/'scripts/runtime_provider.py')
-                    if mask == 'masked-runtime':
-                        host.files.crash = host.files.count + 1
-                        with self.assertRaisesRegex(ValueError, 'crash after durable write'):
-                            reinstall(runner)
-                        runner = PublicRunner(host)
-                    reinstall(runner)
-                    reinstall(runner)
-                self.assertEqual(runner.calls.count('update-execute'), 1)
-                self.assertIn('previous WsprryPi service remains stopped', output.getvalue())
-                self.assertEqual('administrator service mask' in output.getvalue(), bool(mask))
-                self.assertEqual(system.app['companion'], companion)
-                self.assertEqual(system.app['administratorMasked'], bool(mask))
-                self.assertFalse(system.application_active or system.inhibited)
-                self.assertTrue(host.update_absent())
-
     def test_normal_upgrade_uses_incoming_adapter_for_previous_kernel(self):
         fixture = provider_fixture.UpdateTests()
-        with fixture.previous_kernel_host(activated=True, predecessor=True) as host:
+        with fixture.previous_kernel_host(activated=True) as host:
             value = host.value
             journal = host.system.journal
             receipt = {

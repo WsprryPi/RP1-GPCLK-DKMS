@@ -39,7 +39,8 @@ from version_identity import VERSION, DEBIAN, DEB as PACKAGE_FILE, expand
 NAMES = ('rp1_gpclk_dkms', 'rp1_route_controller')
 OUT = Path('/results')
 DEB = Path('/candidate') / PACKAGE_FILE
-OLD = Path('/predecessor/rp1-gpclk-dkms_0.0.0-1_all.deb')
+FIXTURE = json.loads((Path(__file__).resolve().parents[1]/'release/lifecycle-version-fixture-v1.json').read_bytes())
+OLD = Path('/predecessor') / (PACKAGE + '_' + FIXTURE['debianVersion'] + '_all.deb')
 KERNELS = ('6.18.50+rpt-rpi-2712', '6.18.50+rpt-rpi-v8')
 STEPS = []
 FOREIGN_MODULES = {}
@@ -671,8 +672,8 @@ def signature_failure():
 def predecessor():
     # Both inputs use the current passive package contract at synthetic versions.
     state = run('version-fixture-install', ['dpkg', '-i', OLD])
-    require(state['packageManager'] == 'ii  0.0.0-1', 'synthetic version is not configured')
-    require(len(state['modules']) == 2 * len(KERNELS) and all(m['version'] == '0.0.0' for m in state['modules']),
+    require(state['packageManager'] == 'ii  ' + FIXTURE['debianVersion'], 'synthetic version is not configured')
+    require(len(state['modules']) == 2 * len(KERNELS) and all(m['version'] == FIXTURE['version'] for m in state['modules']),
             'synthetic version module profile differs')
     neutral()
     installed(run('passive-version-upgrade', ['dpkg', '-i', DEB]))
@@ -682,7 +683,7 @@ def predecessor():
     Path('/tmp/lifecycle-fault').write_text('build')
     run('failed-rollback', ['dpkg', '-i', OLD], 1)
     state = run('retry-exact-rollback-configure', ['dpkg', '--configure', PACKAGE])
-    require(state['packageManager'] == 'ii  0.0.0-1' and len(state['modules']) == 2 * len(KERNELS),
+    require(state['packageManager'] == 'ii  ' + FIXTURE['debianVersion'] and len(state['modules']) == 2 * len(KERNELS),
             'synthetic version rollback retry did not converge')
     Path('/tmp/lifecycle-fault').write_text('remove')
     state = run('failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 1)

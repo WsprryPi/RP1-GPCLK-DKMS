@@ -2,7 +2,7 @@
 
 # Qualification boundaries
 
-RP1-GPIO-CLK-DKMS source does not inherit hardware or RF qualification from
+RP1-GPCLK-DKMS source does not inherit hardware or RF qualification from
 another source or release.
 Build compatibility, structural compatibility, operational readiness, external
 scoped qualification, and WsprryPi application eligibility are separate facts.

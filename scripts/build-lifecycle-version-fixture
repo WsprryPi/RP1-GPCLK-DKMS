@@ -14,6 +14,8 @@ import tempfile
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
+from version_identity import (VERSION, DEBIAN, compare, debian_version, from_header, require_supported_product,
+                              transition)
 from release_contract import (build_environment, command, epoch, git, inventory,
                               package_members, require, sha, source_files, tools, write_source)
 
@@ -27,16 +29,23 @@ def select(commit, record):
 
 def render(files, record):
     """Use current passive packaging with a synthetic version, never historical templates."""
+    require_supported_product(record['version'])
+    require(debian_version(record['version'], '1') == record['debianVersion'],
+            'synthetic predecessor Debian identity differs')
+    require(compare(record['version'], VERSION) < 0,
+            'fixture must precede the candidate')
     files = dict(files)
-    changes = []
     version = files['include/rp1_gpclk/version.h'][1]
     import re
     version, count = re.subn(rb'(#define RP1_GPCLK_MODULE_VERSION ")[^"]+("[\r\n])',
                             lambda match: match.group(1)+record['version'].encode()+match.group(2), version)
     require(count == 1, 'predecessor fixture version substitution failed')
+    version = re.sub(rb'(#define RP1_GPCLK_DEBIAN_REVISION ")[0-9]+"', rb'\g<1>1"', version)
+    require(from_header(version.decode()) == (record['version'], record['debianVersion']),
+            'synthetic source and package versions differ')
     files['include/rp1_gpclk/version.h'] = 0o644, version
     files['debian/changelog'] = 0o644, ('rp1-gpclk-dkms ('+record['debianVersion']+') UNRELEASED; urgency=medium\n\n  * Synthetic passive version regression fixture; never publish.\n\n -- Fixture <fixture@example.invalid>  Thu, 01 Jan 1970 00:00:00 +0000\n').encode()
-    return files, changes
+    return files, ['include/rp1_gpclk/version.h', 'debian/changelog']
 
 
 def main():
@@ -61,6 +70,8 @@ def main():
     record = json.loads(original['release/lifecycle-version-fixture-v1.json'][1])
     select(args.source_commit, record)
     files, changes = render(original, record)
+    require(transition(record['version'], record['debianVersion'], VERSION, DEBIAN) == 'upgrade',
+            'synthetic package must precede the native candidate')
     package = 'rp1-gpclk-dkms_'+record['debianVersion']+'_all.deb'
     outputs = []
     for repeat in range(2):

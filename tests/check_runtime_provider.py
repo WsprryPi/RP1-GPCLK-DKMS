@@ -1165,10 +1165,10 @@ class RemovalHost(UpdateHost):
     update_absent = provider.Host.update_absent
 
 
-def interrupted_v111_update(host=None):
+def interrupted_managed_update(host=None):
     """A synthetic same-boot recovery chain with the reported wspr5 settings."""
     if host is None:
-        host = RemovalHost(activated=True, source_commit=binding.V111_SOURCE, product_version='1.1.1')
+        host = RemovalHost(activated=True, source_commit='a'*40)
     host.select_route(4)
     prior = copy.deepcopy(host.system.records['application.json'])
     host.update_route_recover(None)
@@ -1238,42 +1238,11 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(host.files.restored['companion']['transmit'])
             self.assertFalse(host.system.controller or host.system.consumer)
 
-    def test_same_kernel_predecessor_uses_its_own_lock_and_digest(self):
+    def test_historical_binding_cannot_delegate_to_old_helper(self):
         with self.previous_kernel_host(predecessor=True) as host:
-            host.running_kernel = lambda: KERNEL
-            request = self.request(host)
-            detail = {'version': 1, 'action': 'old-helper-removal'}
-            reply = {'schemaVersion': 1, 'contract': provider.UPDATE_CONTRACT,
-                'operation': 'update-plan', 'identity': request, 'status': 'planned',
-                'plan': detail, 'planSha256': provider.canonical_digest(detail),
-                'postconditions': {'runtimeAbsent': False, 'transmissionAuthorized': False}}
-            def predecessor(requested, operation, approved=None):
-                self.assertFalse(host.busy)
-                self.assertEqual(requested, request)
-                if operation == 'update-execute':
-                    self.assertEqual(approved, reply['planSha256'])
-                    provider.deployment.remove(host.files, host.system.deployed,
-                        provider.deployment.plan_hash(host.system.deployed))
-                return reply
-            host.predecessor_call = predecessor
-            plan = provider.update_plan(host, request)
-            self.assertEqual(plan['plan']['action'], 'prepare-predecessor')
-            self.assertEqual(provider.update_execute(host, request, plan['planSha256'])['status'], 'prepared')
-
-    def test_published_100_binding_is_removable_by_101_after_kernel_change(self):
-        with self.previous_kernel_host(activated=True, predecessor=True) as host:
-            request = self.request(host)
-            plan = provider.update_plan(host, request)
-            self.assertEqual(plan['plan']['action'], 'retire-previous-kernel-activation')
-            provider.update_execute(host, request, plan['planSha256'])
-            plan = provider.update_plan(host, request)
-            reply = provider.update_execute(host, request, plan['planSha256'])
-            self.assertEqual(reply['status'], 'prepared')
-            with self.assertRaises(ValueError): binding.validate(host.value)
-            self.assertEqual(binding.validate_for_removal(host.value), host.value)
-            altered = copy.deepcopy(host.value); altered['sourceCommit'] = 'f'*40
-            with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
-                binding.validate_for_removal(altered)
+            for validate in (binding.validate_for_update, binding.validate_for_removal):
+                with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
+                    validate(host.value)
 
     def test_previous_kernel_removal_rejects_drift_before_writes(self):
         for drift in ('file', 'external', 'active', 'journal', 'identity', 'transmit'):
@@ -1376,11 +1345,11 @@ class UpdateTests(unittest.TestCase):
         plan = provider.update_plan(host, request)
         return provider.update_execute(host, request, plan['planSha256'])
 
-    def test_interrupted_v111_requires_complete_owned_recovery_chain(self):
+    def test_interrupted_managed_requires_complete_owned_recovery_chain(self):
         for change in ('missing-application', 'missing-manager', 'missing-route', 'activation',
                        'boot', 'session', 'request', 'capture', 'output', 'inhibition', 'idle'):
             with self.subTest(change=change):
-                host = interrupted_v111_update()
+                host = interrupted_managed_update()
                 system = host.system
                 records = system.records
                 manager = records['manager.json']
@@ -1412,61 +1381,11 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual((records, system.journal, host.files.values), before)
                 self.assertEqual(host.effects, [])
 
-    def test_interrupted_v111_each_durable_write_resumes_without_service_effects(self):
-        probe = interrupted_v111_update()
-        initial_writes = probe.files.count
-        self.step(probe, self.request(probe))
-        for offset in range(1, probe.files.count - initial_writes + 1):
-            with self.subTest(write=offset):
-                host = interrupted_v111_update()
-                request = self.request(host)
-                companion = copy.deepcopy(host.system.app['companion'])
-                host.system.events.clear()
-                host.files.crash = host.files.count + offset
-                with self.assertRaisesRegex(OSError, 'durable write'):
-                    self.step(host, request)
-                retry = RemovalHost(source_commit=binding.V111_SOURCE, product_version='1.1.1')
-                retry.system, retry.files = host.system, host.files
-                retry.system.binding = retry.system_binding
-                retry.files.restore_application = retry.restore_application
-                result = self.step(retry, request)
-                self.assertEqual(result['postconditions'], {'runtimeAbsent': True, 'transmissionAuthorized': False})
-                self.assertTrue(retry.update_absent())
-                self.assertIsNone(provider.read_update_intent(retry.files))
-                self.assertFalse(retry.system.inhibited)
-                self.assertFalse(retry.system.application_active)
-                self.assertEqual(companion, retry.system.capture_application()['companion'])
-                self.assertNotIn('inhibit-application', retry.system.events)
-                self.assertFalse(retry.system.controller or retry.system.consumer)
-
-    def test_interrupted_v111_rechecks_checkpoint_and_ordered_retirement(self):
-        names = (*provider.activation.RETIREMENT_TRANSACTIONS, 'activation.json')
-        for count in range(len(names) + 1):
-            for drift in (False, True):
-                with self.subTest(retired=count, drift=drift):
-                    host = interrupted_v111_update()
-                    request = self.request(host)
-                    saved = provider.update_plan(host, request)['plan']['applicationUpdate']
-                    host.files.write(provider.deployment.UPDATE_INTENT, provider.activation.canonical(
-                        {'intent': saved, 'sha256': provider.canonical_digest(saved)}))
-                    for name in names[:count]:
-                        if name == 'activation.json':
-                            host.system.retire_journal(host.system.journal)
-                        else:
-                            del host.system.records[name]
-                    if drift:
-                        if count < 3:
-                            host.system.journal['requestId'] = host.system.boot_id
-                        elif count == 3:
-                            host.system.app['companion']['backend'] = 'si5351'
-                        else:
-                            host.system.inhibited = False
-                        with self.assertRaises(ValueError):
-                            self.step(host, request)
-                        self.assertFalse(host.effects)
-                        self.assertEqual(provider.read_update_intent(host.files), saved)
-                    else:
-                        self.assertEqual(self.step(host, request)['applicationOutcome'], 'kept-stopped')
+    def test_uncheckpointed_inhibition_refused_before_effects(self):
+        host = interrupted_managed_update()
+        with self.assertRaisesRegex(ValueError, 'pre-inhibition'):
+            provider.update_plan(host, self.request(host))
+        self.assertEqual(host.effects, [])
 
     def test_saved_backend_and_service_intent_are_reviewed_at_update(self):
         for backend, route, active, masked, selected in (
@@ -1506,39 +1425,32 @@ class UpdateTests(unittest.TestCase):
                 if active:
                     self.assertNotEqual(current['service']['MainPID'], expected['service']['MainPID'])
 
-    def test_predecessor_retry_after_station_route_removal(self):
-        for version, source in (('1.1.2', binding.V112_SOURCE), ('1.1.3', binding.V113_SOURCE),
-                                ('1.1.4', binding.V114_SOURCE)):
+    def test_historical_bindings_rejected_even_for_exact_release_sources(self):
+        for version, source in (
+            ('1.1.1', '90f206afd7aaa59411cba40688f0178db8cfe256'),
+            ('1.1.2', 'cc53e2024ccf186ff158b296817f6dad7f30bf76'),
+            ('1.1.3', 'e100c3e7eaabaf30d5e26359ff17b71f4ef55d4b'),
+            ('1.1.4', 'c8deaf488c1d80c5de5dfc7faec093b9a014652e'),
+            ('1.1.5', '748b4c82ae47806514a8f32de444cfff5f59458d'),
+        ):
             with self.subTest(version=version):
-                host = RemovalHost(activated=True, source_commit=source, product_version=version)
-                request = self.request(host)
-                host.fixture.Tests().recovered_route(host.system, removal=True)
-                with self.assertRaises(ValueError):
-                    binding.validate(host.value)
-                self.assertEqual(binding.validate_for_removal(host.value), host.value)
-                changed = copy.deepcopy(host.value)
-                changed['sourceCommit'] = 'b' * 40
-                del changed['artifactSetSha256']
-                changed['artifactSetSha256'] = binding.canonical_digest(changed)
-                with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
-                    binding.validate_for_removal(changed)
-                for _ in range(8):
-                    if self.step(host, request)['status'] == 'prepared':
-                        break
-                self.assertTrue(host.update_absent())
-                self.assertFalse(host.system.consumer)
+                value = {'productVersion': version, 'sourceCommit': source}
+                for validate in (binding.validate_for_update, binding.validate_for_removal):
+                    with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
+                        validate(value)
 
-    def test_v111_is_recovery_only_and_requires_the_release_source(self):
-        host = RemovalHost(activated=True, source_commit=binding.V111_SOURCE, product_version='1.1.1')
-        with self.assertRaises(ValueError):
-            binding.validate(host.value)
-        self.assertEqual(provider.UpdatePreparationHost().update_system().binding_validator(host.value), host.value)
-        changed = copy.deepcopy(host.value)
-        changed['sourceCommit'] = 'b' * 40
-        del changed['artifactSetSha256']
-        changed['artifactSetSha256'] = binding.canonical_digest(changed)
-        with self.assertRaisesRegex(ValueError, 'unsupported predecessor'):
-            binding.validate_for_removal(changed)
+    def test_retry_after_station_route_removal(self):
+        host = RemovalHost(activated=True)
+        request = self.request(host)
+        host.fixture.Tests().recovered_route(host.system, removal=True)
+        for _ in range(8):
+            if self.step(host, request)['status'] == 'prepared':
+                break
+        self.assertTrue(host.update_absent())
+        self.assertFalse(host.system.consumer)
+
+    def test_supported_route_recovery_preserves_application_intent(self):
+        host = RemovalHost(activated=True)
         host.select_route(4)
         host.system.app['companion'].update(backend='si5351', route=None)
         request = self.request(host)
@@ -1601,7 +1513,7 @@ class UpdateTests(unittest.TestCase):
                 self.assertFalse(host.system.inhibited)
 
     def test_pending_inverse_with_originally_optional_digest_uses_checkpoint(self):
-        host = RemovalHost(source_commit=binding.V111_SOURCE, product_version='1.1.1')
+        host = RemovalHost(source_commit='a'*40)
         host.system.app['companion']['backend'] = 'si5351'
         request = provider.update_request(host.value['sourceCommit'])
         host.files.restore_fails = True

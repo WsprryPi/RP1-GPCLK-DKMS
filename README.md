@@ -2,10 +2,14 @@
 
 # RP1 DKMS
 
-RP1-GPIO-CLK-DKMS provides Linux kernel modules and managed GPIO route administration for
+RP1-GPCLK-DKMS provides Linux kernel modules and managed GPIO route administration for
 RP1 on Raspberry Pi 5 and Compute Module 5 systems. DKMS builds the modules for
 the installed stock Raspberry Pi kernel. The stock `clk-rp1` driver remains the
 clock provider; no custom kernel is required.
+
+Use a WsprryPi installer that supports the 2.x provider generation or later.
+Earlier installations require removal through the installer that owns them.
+See [installation requirements](docs/installation.md) before changing providers.
 
 WsprryPi independently controls production provider selection. Build results
 do not establish hardware, timing, waveform, spectral, or RF qualification.

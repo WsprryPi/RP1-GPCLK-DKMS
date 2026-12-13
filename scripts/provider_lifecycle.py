@@ -41,10 +41,13 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 from provider_identity import describe, validate as validate_identity
-from version_identity import compare as compare_versions, package_filename, parse as parse_version, SEMVER as PRODUCT_SEMVER
+from version_identity import (REPOSITORY, REPOSITORY_ID, from_header, compare as compare_versions, package_filename,
+                              parse as parse_version, require_supported_product, SEMVER as PRODUCT_SEMVER)
 
 
-REPOSITORY = "WsprryPi/RP1-GPIO-CLK-DKMS"
+# Both legacy lineages are reachable from the same remote. This integration
+# commit is shared by main, devel, and the packaging branch.
+INTEGRATION_BASE = "3cbc438324d62d16bf325ea8a39e2f081a43ba7c"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}.git"
 API_BASE = f"https://api.github.com/repos/{REPOSITORY}"
 MANIFEST_NAME = "rp1-gpclk-dkms-installation-manifest-v1.json"
@@ -158,11 +161,20 @@ def json_result(result: CommandResult, operation: str) -> dict[str, Any]:
     return value
 
 
+def require_product(version: str) -> None:
+    try:
+        require_supported_product(version)
+    except ValueError as error:
+        raise ContractError(str(error)) from error
+
+
 def parse_semver(tag: str) -> tuple:
+    require(isinstance(tag, str) and tag.startswith("v"), "release tag must start with v")
     try:
         core, prerelease, _ = parse_version(tag.removeprefix('v'))
     except (ValueError, AttributeError) as error:
         raise ContractError(f"release tag is not a semantic version: {tag!r}") from error
+    require_product(tag.removeprefix("v"))
     return core, not prerelease, tuple((0, int(item)) if item.isdigit() else (1, item) for item in prerelease)
 
 
@@ -351,7 +363,7 @@ def release_candidate(release: Mapping[str, Any]) -> bool:
 
 def select_release(releases: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
     candidates = [release for release in releases if release_candidate(release)]
-    require(bool(candidates), "no eligible RP1-GPIO-CLK-DKMS release is available")
+    require(bool(candidates), "no eligible RP1-GPCLK-DKMS release is available")
     return max(candidates, key=lambda item: parse_semver(str(item["tag_name"])))
 
 
@@ -392,6 +404,7 @@ def validate_manifest(manifest: Any, *, tag: str, tag_commit: str) -> dict[str, 
     require(manifest["repository"] == REPOSITORY, "installation manifest repository substitution")
     require(manifest["releaseTag"] == tag, "manifest release tag differs from selected release")
     require(manifest["sourceCommit"] == tag_commit and SHA40.fullmatch(tag_commit) is not None, "manifest source commit differs from resolved tag commit")
+    parse_semver(tag)
     version = tag.removeprefix("v")
     require(manifest["productVersion"] == version, "manifest product version differs from release tag")
     require(isinstance(manifest["debianVersion"], str) and SAFE_VERSION.fullmatch(manifest["debianVersion"]), "manifest Debian version is invalid")
@@ -606,6 +619,12 @@ class GitHubClient:
         except json.JSONDecodeError as error:
             raise ContractError(f"remote JSON is malformed: {url}") from error
 
+    def verify_authority(self) -> None:
+        metadata = self.json(API_BASE)
+        require(isinstance(metadata, dict) and metadata.get("full_name") == REPOSITORY
+                and type(metadata.get("id")) is int and metadata["id"] == REPOSITORY_ID,
+                "GitHub provider repository identity differs")
+
     def releases(self) -> list[Mapping[str, Any]]:
         result: list[Mapping[str, Any]] = []
         for page in range(1, 21):
@@ -637,7 +656,7 @@ def download_release(state_dir: pathlib.Path, client: GitHubClient, runner: Runn
     tag = str(release["tag_name"])
     assets = release_assets(release)
     package_names = sorted(name for name in assets if re.fullmatch(r"rp1-gpclk-dkms_[0-9A-Za-z.+:~-]+_all\.deb", name))
-    require(len(package_names) == 1, "selected release must contain exactly one RP1-GPIO-CLK-DKMS package")
+    require(len(package_names) == 1, "selected release must contain exactly one RP1-GPCLK-DKMS package")
     package_name = package_names[0]
     for name in (MANIFEST_NAME, CHECKSUMS_NAME, package_name):
         authoritative_asset_url(tag, name, assets[name])
@@ -673,7 +692,8 @@ def download_release(state_dir: pathlib.Path, client: GitHubClient, runner: Runn
     os.chmod(state_dir / MANIFEST_NAME, 0o600)
     checkout = clone_exact(state_dir, "commit", tag_commit, runner)
     source = pathlib.Path(checkout["path"])
-    require_compatible_runtime_source(source, tag_commit, runner)
+    require(require_compatible_runtime_source(source, tag_commit, runner) == manifest["productVersion"],
+            "committed source version differs from release manifest")
     runtime_source_interface(source, runner)
     upstream_identity = development_identity(source, runner)
     require(
@@ -698,20 +718,34 @@ def git_output(runner: Runner, source: pathlib.Path, *args: str) -> str:
 
 def require_compatible_runtime_source(
     source: pathlib.Path, commit: str, runner: Runner
-) -> None:
+) -> str:
     require(SHA40.fullmatch(commit) is not None, "selected runtime source commit is invalid")
-    raw = git_output(runner, source, "show", commit + ":release/wsprrypi-consumer-contract.json")
+    # Read committed data with the trusted caller before executing any selected helper.
+    git = ["git", "--no-replace-objects", "-C", str(source)]
+    ancestry = runner.run([*git, "merge-base", "--is-ancestor", INTEGRATION_BASE, commit], check=False)
+    require(ancestry.returncode == 0 and commit != INTEGRATION_BASE,
+            "provider source lacks verified post-import ancestry; use a full supported checkout")
+    raw = runner.run([*git, "cat-file", "blob", commit + ":release/wsprrypi-consumer-contract.json"]).stdout
     require(len(raw.encode("utf-8")) <= MAX_METADATA_BYTES, "provider contract exceeds bound")
     try:
         contract = strict_json(raw)
     except (ValueError, TypeError) as error:
         raise ContractError("provider consumer contract is malformed") from error
     require(isinstance(contract, dict) and
+            type(contract.get("providerRepositoryId")) is int and
+            contract["providerRepositoryId"] == REPOSITORY_ID and
             contract.get("providerRepository") == REPOSITORY and
             contract.get("runtimeBinding") == RUNTIME_BINDING_CONTRACT and
             contract.get("runtimeReadiness") == RUNTIME_READINESS_CONTRACT and
             contract.get("runtimeUpdate") == RUNTIME_UPDATE_CONTRACT,
             "provider consumer runtime contract differs")
+    header = runner.run([*git, "cat-file", "blob", commit + ":include/rp1_gpclk/version.h"]).stdout
+    try:
+        version, _ = from_header(header)
+    except ValueError as error:
+        raise ContractError("invalid provider source version") from error
+    require_product(version)
+    return version
 
 
 def validate_checkout(source_text: str, runner: Runner) -> dict[str, Any]:
@@ -724,7 +758,7 @@ def validate_checkout(source_text: str, runner: Runner) -> dict[str, Any]:
     top = pathlib.Path(git_output(runner, resolved, "rev-parse", "--show-toplevel"))
     require(top.resolve(strict=True) == resolved, "checkout path is not the repository root")
     remote = git_output(runner, resolved, "remote", "get-url", "origin")
-    require(normalize_repository_url(remote) == REPOSITORY_URL, "checkout is not the authoritative RP1-GPIO-CLK-DKMS repository")
+    require(normalize_repository_url(remote) == REPOSITORY_URL, "checkout is not the authoritative RP1-GPCLK-DKMS repository")
     commit = git_output(runner, resolved, "rev-parse", "HEAD")
     require(SHA40.fullmatch(commit) is not None, "checkout HEAD is not a full commit SHA")
     status_text = git_output(runner, resolved, "status", "--porcelain=v1", "--untracked-files=all")
@@ -746,12 +780,12 @@ def clone_exact(state_dir: pathlib.Path, selector: str, value: str | None, runne
     runner.run(["git", "clone", "--no-checkout", "--origin", "origin", REPOSITORY_URL, str(source)])
     if selector == "devel":
         result = runner.run(["git", "-C", str(source), "rev-parse", "--verify", "origin/devel^{commit}"], check=False)
-        require(result.returncode == 0, "authoritative RP1-GPIO-CLK-DKMS origin/devel is unavailable")
+        require(result.returncode == 0, "authoritative RP1-GPCLK-DKMS origin/devel is unavailable")
         commit = result.stdout.strip()
     else:
         require(value is not None and SHA40.fullmatch(value) is not None, "internal exact-commit resolution error")
         result = runner.run(["git", "-C", str(source), "cat-file", "-e", f"{value}^{{commit}}"], check=False)
-        require(result.returncode == 0, "requested RP1-GPIO-CLK-DKMS commit does not exist in the authoritative repository")
+        require(result.returncode == 0, "requested RP1-GPCLK-DKMS commit does not exist in the authoritative repository")
         commit = value
     require(SHA40.fullmatch(commit) is not None, "resolved development commit is not immutable")
     runner.run(["git", "-C", str(source), "checkout", "--detach", commit])
@@ -845,6 +879,7 @@ def revalidate_checkout(identity: Mapping[str, Any], runner: Runner) -> pathlib.
         raise ContractError("development checkout was dirty or replaced after preflight") from error
     for key in ("commit", "tree", "rootDevice", "rootInode", "gitDevice", "gitInode"):
         require(current[key] == identity[key], "development checkout was dirty or replaced after preflight")
+    require_compatible_runtime_source(source, current["commit"], runner)
     return source
 
 
@@ -1027,7 +1062,7 @@ def load_ownership_record(path: pathlib.Path, *, repository: str | None = None) 
             required.add('createdDirectories')
         require_exact_keys(value, required, "installation ownership record")
         require(value["repository"] == authority, "installation ownership repository differs")
-        require(value["owner"] == "RP1-GPIO-CLK-DKMS", "installation ownership owner differs")
+        require(value["owner"] == "RP1-GPCLK-DKMS", "installation ownership owner differs")
         require(value["routeActivation"] == "disabled" and value["output"] == "disabled", "installation ownership record is not route-neutral")
         require(value["qualificationClaim"] is False, "installation ownership record contains an unsupported qualification claim")
         if channel == "release":
@@ -1036,6 +1071,18 @@ def load_ownership_record(path: pathlib.Path, *, repository: str | None = None) 
         else:
             string_fields = required - common - {"runtime", "createdDirectories"}
             require(all(isinstance(value[field], str) for field in string_fields), "development ownership evidence fields are invalid")
+        product = value["manifest"].get("productVersion") if channel == "release" else value["productVersion"]
+        require_product(product)
+        if channel == "release":
+            require(value["manifest"].get("repository") == authority and
+                    value["manifest"].get("sourceCommit") == value["sourceCommit"] and
+                    value["manifest"].get("releaseTag") == value["tag"] == "v" + product,
+                    "release ownership and manifest identities differ")
+        else:
+            require(value["compatibilityIdentity"] == development_compatibility(product),
+                    "development ownership and compatibility identities differ")
+        require(SHA40.fullmatch(value["sourceCommit"]) is not None,
+                "installation source commit is invalid")
         if "runtime" in value:
             validate_runtime_ownership(value["runtime"], value, require_current_kernel=False)
         return value, info, None
@@ -1175,7 +1222,7 @@ def recover_pending_removal(path: pathlib.Path) -> bool:
 
 
 def render_plan(plan: Mapping[str, Any]) -> None:
-    print("RP1-GPIO-CLK-DKMS installation plan")
+    print("RP1-GPCLK-DKMS installation plan")
     print(f"  Provider repository: {REPOSITORY}")
     print(f"  Consumer source policy: {plan['sourcePolicy']}")
     print(f"  Installation decision: {'install' if plan['decision']['install'] else 'skip'} ({plan['decision']['reason']})")
@@ -1221,17 +1268,19 @@ def prepare(args: argparse.Namespace, runner: Runner) -> dict[str, Any]:
     plan["providerRepository"] = REPOSITORY
     if decision["install"]:
         residue = runtime_residue_inventory(pathlib.Path("/"))
-        if residue:
+        if residue or args.record.exists() or args.record.is_symlink():
             owned, _, reason = load_ownership_record(args.record)
             require(
                 owned is not None
                 and owned.get("schema") == RECORD_SCHEMA,
-                "RP1 runtime-controller residue blocks installation planning; use the owning runtime cleanup workflow: "
+                ("RP1 runtime-controller residue" if residue else "Unverified provider ownership")
+                + " blocks installation planning; use the owning cleanup workflow: "
                 + ", ".join(residue) + (f" ({reason})" if reason else ""),
             )
         selector, value = source_selector(args.source, channel)
         if selector == "release":
             client = GitHubClient(os.environ.get("GITHUB_TOKEN"))
+            client.verify_authority()
             release = client.json(API_BASE + '/releases/tags/' + urllib.parse.quote(value, safe='')) if value else None
             if value:
                 require(isinstance(release, dict) and release.get('tag_name') == value,
@@ -1519,13 +1568,13 @@ def apply_release(state_dir: pathlib.Path, resolved: Mapping[str, Any], record: 
     elif inventory["packageVersion"] == expected:
         pass
     else:
-        raise ContractError(f"existing RP1-GPIO-CLK-DKMS {inventory['packageVersion']} requires cleanup-first migration: retain its exact package and ownership evidence, prepare/remove its runtime through the owning provider, remove the predecessor through its owning lifecycle, and verify complete absence before installing the selected provider; direct upgrade/downgrade refused")
+        raise ContractError(f"existing RP1-GPCLK-DKMS {inventory['packageVersion']} requires cleanup-first migration: retain its exact package and ownership evidence, prepare/remove its runtime through the owning provider, remove the predecessor through its owning lifecycle, and verify complete absence before installing the selected provider; direct upgrade/downgrade refused")
     verify_installed_release(root, manifest, runner, allow_owned_runtime=owned_runtime)
     if installed_by_wsprrypi:
         artifacts = module_artifacts(root)
         validate_recorded_module_artifacts(artifacts)
         atomic_json_new(record, {
-            "schema": RECORD_SCHEMA, "repository": REPOSITORY, "owner": "RP1-GPIO-CLK-DKMS", "client": ACTIVE_CLIENT, "createdDirectories": ACTIVE_CREATED_DIRECTORIES,
+            "schema": RECORD_SCHEMA, "repository": REPOSITORY, "owner": "RP1-GPCLK-DKMS", "client": ACTIVE_CLIENT, "createdDirectories": ACTIVE_CREATED_DIRECTORIES,
             "channel": "release", "installationMethod": "debian-package",
             "tag": resolved["tag"], "sourceCommit": resolved["commit"],
             "manifest": manifest, "moduleArtifacts": artifacts,
@@ -1988,7 +2037,7 @@ def apply_development(resolved: Mapping[str, Any], record: pathlib.Path, runner:
     require(existing_inventory(pathlib.Path("/"), runner).get("controllerCandidates", []) == [str(controller_path)],
             "upstream runtime controller installation is not unique")
     atomic_json_new(record, {
-        "schema": RECORD_SCHEMA, "repository": REPOSITORY, "owner": "RP1-GPIO-CLK-DKMS", "client": ACTIVE_CLIENT, "createdDirectories": ACTIVE_CREATED_DIRECTORIES,
+        "schema": RECORD_SCHEMA, "repository": REPOSITORY, "owner": "RP1-GPCLK-DKMS", "client": ACTIVE_CLIENT, "createdDirectories": ACTIVE_CREATED_DIRECTORIES,
         "channel": "development", "installationMethod": "upstream-development-rollback",
         "sourceCommit": resolved["commit"], "productVersion": resolved["version"],
         "sourceTree": resolved["sourceTree"], "uapiSha256": resolved["uapiSha256"],
@@ -2202,7 +2251,7 @@ def retire_created_directories(record, root):
 
 def remove_owned_provider(args: argparse.Namespace, runner: Runner) -> None:
     if args.remove == "false":
-        print("RP1-GPIO-CLK-DKMS preserved: explicit operator opt-out.")
+        print("RP1-GPCLK-DKMS preserved: explicit operator opt-out.")
         return
     recovered_removal = recover_pending_removal(args.record)
     record, identity, reason = load_ownership_record(args.record)
@@ -2211,9 +2260,9 @@ def remove_owned_provider(args: argparse.Namespace, runner: Runner) -> None:
             root = args.root.resolve(strict=True)
             verify_provider_absent(root, runner)
         except (OSError, ContractError):
-            print(f"RP1-GPIO-CLK-DKMS preserved: {reason or 'provider ownership is unproven'}.")
+            print(f"RP1-GPCLK-DKMS preserved: {reason or 'provider ownership is unproven'}.")
         else:
-            print("RP1-GPIO-CLK-DKMS absent: no provider removal was required.")
+            print("RP1-GPCLK-DKMS absent: no provider removal was required.")
         return
     try:
         root = args.root.resolve(strict=True)
@@ -2252,7 +2301,7 @@ def remove_owned_provider(args: argparse.Namespace, runner: Runner) -> None:
             command = [str(entrypoint), "--record", str(rollback)]
             working_directory = entrypoint.parents[1]
     except ContractError as error:
-        print(f"RP1-GPIO-CLK-DKMS preserved: installed state does not match provider ownership ({error}).")
+        print(f"RP1-GPCLK-DKMS preserved: installed state does not match provider ownership ({error}).")
         if args.remove == "true":
             raise ContractError(
                 "explicitly requested owned-provider removal did not complete"
@@ -2291,7 +2340,7 @@ def remove_owned_provider(args: argparse.Namespace, runner: Runner) -> None:
         verify_provider_absent(root, runner)
         retire_created_directories(record,root)
         remove_ownership_record(args.record, identity)
-    print("provider-owned RP1-GPIO-CLK-DKMS provider removed and absence verified.")
+    print("provider-owned RP1-GPCLK-DKMS provider removed and absence verified.")
 
 
 def load_plan(state_dir: pathlib.Path) -> dict[str, Any]:
@@ -2304,12 +2353,15 @@ def load_plan(state_dir: pathlib.Path) -> dict[str, Any]:
     require(isinstance(plan, dict) and plan.get("schema") == STATE_SCHEMA, "prepared plan schema is invalid")
     require(plan.get("providerRepository") == REPOSITORY,
             "prepared plan provider repository differs from the explicit selection")
+    if plan.get("resolved") is not None:
+        validate_consumer_provider(plan["resolved"])
     return plan
 
 
 def runtime_product_version(resolved: Mapping[str, Any]) -> str:
     if resolved.get("channel") == "release":
-        value = resolved.get("manifest", {}).get("productVersion")
+        require(isinstance(resolved.get("manifest"), dict), "invalid release manifest")
+        value = resolved["manifest"].get("productVersion")
     else:
         value = resolved.get("version")
     require(isinstance(value, str) and SAFE_VERSION.fullmatch(value), "resolved runtime product version is invalid")
@@ -2319,12 +2371,8 @@ def runtime_product_version(resolved: Mapping[str, Any]) -> str:
 def validate_consumer_provider(resolved: Mapping[str, Any], *, repository: str | None = None) -> None:
     authority = REPOSITORY if repository is None else repository
     require(authority == REPOSITORY, "provider repository is not allowlisted")
-    require(resolved.get("channel") in {"release", "development"}, "prepared source channel is invalid")
-    from version_identity import parse
-    try:
-        parse(runtime_product_version(resolved))
-    except ValueError as error:
-        raise ContractError("provider product version is not valid SemVer") from error
+    require(isinstance(resolved, dict) and resolved.get("channel") in {"release", "development"}, "prepared source channel is invalid")
+    require_product(runtime_product_version(resolved))
 
 
 def provider_migration_required(record: Mapping[str, Any], resolved: Mapping[str, Any]) -> bool:
@@ -2854,7 +2902,7 @@ def prepare_runtime_update(args: argparse.Namespace, runner: Runner) -> None:
         plan = load_plan(secure_state_dir(args.state_dir))
         require(not plan.get("dryRun"), "dry-run plan cannot prepare a runtime update")
         if not plan["decision"]["install"]:
-            print("RP1-GPIO-CLK-DKMS runtime update preparation skipped by resolved plan.")
+            print("RP1-GPCLK-DKMS runtime update preparation skipped by resolved plan.")
             return
         resolved = plan.get("resolved")
         require(isinstance(resolved, dict), "prepared runtime source identity is missing")
@@ -2877,7 +2925,7 @@ def prepare_runtime_update(args: argparse.Namespace, runner: Runner) -> None:
         else:
             require_unchanged_ownership(args.record, record, identity, "stale ownership retirement")
             remove_ownership_record(args.record, identity)
-            print("RP1-GPIO-CLK-DKMS absent: stale ownership record retired; no runtime removal was required.")
+            print("RP1-GPCLK-DKMS absent: stale ownership record retired; no runtime removal was required.")
             return
     if resolved is not None:
         classify_transition(record, resolved)
@@ -2885,7 +2933,7 @@ def prepare_runtime_update(args: argparse.Namespace, runner: Runner) -> None:
     # Ownership without a runtime receipt includes the interrupted window before a
     # neutral-activation receipt. The provider decides whether residue exists.
     remove_owned_runtime_for_fresh_activation(args.record, record, identity, runner, resolved)
-    print("RP1-GPIO-CLK-DKMS runtime preparation verified through the provider update contract.")
+    print("RP1-GPCLK-DKMS runtime preparation verified through the provider update contract.")
 
 
 
@@ -2899,7 +2947,7 @@ def activate_runtime(args: argparse.Namespace, runner: Runner) -> None:
     require(set(ACTIVE_CREATED_DIRECTORIES)<=DIRECTORY_SCOPE,"provider directory plan is out of scope")
     require(not plan.get("dryRun"), "dry-run plan cannot activate runtime administration")
     if not plan["decision"]["install"]:
-        print("RP1-GPIO-CLK-DKMS runtime administration skipped by resolved plan.")
+        print("RP1-GPCLK-DKMS runtime administration skipped by resolved plan.")
         return
     resolved = plan.get("resolved")
     require(isinstance(resolved, dict), "prepared runtime source identity is missing")
@@ -2961,7 +3009,7 @@ def activate_runtime(args: argparse.Namespace, runner: Runner) -> None:
     replacement["runtime"] = runtime
     validate_runtime_ownership(runtime, replacement)
     replace_owned_record(args.record, record, record_identity, replacement)
-    print("RP1-GPIO-CLK-DKMS neutral runtime administration verified; GPIO route and transmission remain unselected and disabled.")
+    print("RP1-GPCLK-DKMS neutral runtime administration verified; GPIO route and transmission remain unselected and disabled.")
 
 
 def apply(args: argparse.Namespace, runner: Runner) -> None:
@@ -2972,7 +3020,7 @@ def apply(args: argparse.Namespace, runner: Runner) -> None:
     require(set(ACTIVE_CREATED_DIRECTORIES)<=DIRECTORY_SCOPE,"provider directory plan is out of scope")
     require(not plan.get("dryRun"), "dry-run plan cannot be applied")
     if not plan["decision"]["install"]:
-        print("RP1-GPIO-CLK-DKMS installation skipped by resolved plan.")
+        print("RP1-GPCLK-DKMS installation skipped by resolved plan.")
         return
     resolved = plan.get("resolved")
     require(isinstance(resolved, dict), "prepared installation identity is missing")
@@ -3009,7 +3057,7 @@ def apply(args: argparse.Namespace, runner: Runner) -> None:
     else:
         raise ContractError("prepared source channel is invalid")
     remember_route_group(record, root, complete=True)
-    print("RP1-GPIO-CLK-DKMS package/source and DKMS installation verified; no route or transmission was activated.")
+    print("RP1-GPCLK-DKMS package/source and DKMS installation verified; no route or transmission was activated.")
 
 
 
@@ -3293,7 +3341,10 @@ def lifecycle_lock(path=pathlib.Path('/run/lock')):
 def verify_release(args, runner):
     """Audit a published artifact without reading or changing installed state."""
     state=secure_state_dir(args.state_dir)
+    if args.tag:
+        parse_semver(args.tag)
     client=GitHubClient(os.environ.get('GITHUB_TOKEN'))
+    client.verify_authority()
     release=(client.json(API_BASE+'/releases/tags/'+urllib.parse.quote(args.tag,safe=''))
              if args.tag else select_release(client.releases()))
     release=select_release([release])
@@ -3553,7 +3604,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--client", default="standalone")
     result.add_argument("--provider-repository", choices=(REPOSITORY,),
                         default=REPOSITORY,
-                        help="provider authority; defaults to WsprryPi/RP1-GPIO-CLK-DKMS")
+                        help="provider authority; defaults to WsprryPi/RP1-GPCLK-DKMS")
     sub = result.add_subparsers(dest="command", required=True)
     prepare_parser = sub.add_parser("prepare")
     prepare_parser.add_argument("--state-dir", type=pathlib.Path, required=True)
@@ -3624,7 +3675,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ContractError, OSError, ValueError, TypeError, KeyError) as error:
         print(json.dumps({"schemaVersion": 1, "contract": PUBLIC_CONTRACT,
                           "operation": args.command, "status": "error", "detail": str(error)}, sort_keys=True))
-        print(f"RP1-GPIO-CLK-DKMS operation refused: {error}", file=sys.stderr)
+        print(f"RP1-GPCLK-DKMS operation refused: {error}", file=sys.stderr)
         return 1
     finally:
         configure_provider_repository(previous_repository)

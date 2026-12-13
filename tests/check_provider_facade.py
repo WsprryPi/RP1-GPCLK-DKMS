@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):identity.validate(data)
     def test_obsolete_repository_identities_and_adoption_are_rejected(self):
         import io
-        for repository in ('WsprryPi/RP1-DKMS', 'WsprryPi/RP1-GPCLK-DKMS'):
+        for repository in ('WsprryPi/RP1-DKMS', 'WsprryPi/RP1-GPIO-CLK-DKMS'):
             with self.subTest(repository=repository):
                 value = identity.describe(); value['repository'] = repository
                 with self.assertRaises(ValueError): identity.validate(value)
