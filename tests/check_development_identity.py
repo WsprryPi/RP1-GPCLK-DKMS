@@ -66,17 +66,22 @@ with tempfile.TemporaryDirectory() as directory:
         (destination/'file').write_text('owned')
         manifest = dict(schema=dev.SCHEMA, classification='source-development', qualification=False,
             moduleName=dev.CANONICAL_MODULE, dkmsName=dev.PACKAGE, renderedVersion=VERSION,
+            repositoryUrl='https://github.com/WsprryPi/RP1-GPCLK-DKMS.git',
             renderedInventory=dev.inventory(destination, ['file']))
         manifest_path = destination/'DEVELOPMENT_MANIFEST.json'
         manifest_path.write_bytes(dev.canonical(manifest))
         dev.owned_source(destination, VERSION)
+        manifest['renderedVersion'] = '1.0.0'
+        manifest_path.write_bytes(dev.canonical(manifest))
+        rejected(lambda: dev.load_manifest(manifest_path), 'historical')
+        manifest['renderedVersion'] = VERSION
         # Equal versions cannot turn an obsolete source authority into an owned repeat.
-        for repository in ('RP1-DKMS', 'RP1-GPCLK-DKMS'):
+        for repository in ('RP1-DKMS', 'RP1-GPIO-CLK-DKMS'):
             manifest['repositoryUrl'] = 'https://github.com/WsprryPi/'+repository+'.git'
             manifest_path.write_bytes(dev.canonical(manifest))
             rejected(lambda: dev.transition_preflight(VERSION, 'test-kernel', []),
                      'repository ownership is unknown')
-        manifest['repositoryUrl'] = 'https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git'
+        manifest['repositoryUrl'] = 'https://github.com/WsprryPi/RP1-GPCLK-DKMS.git'
         manifest_path.write_bytes(dev.canonical(manifest))
         assert dev.transition_preflight(VERSION, 'test-kernel', []) == destination
         (destination/'file').chmod(0o666)

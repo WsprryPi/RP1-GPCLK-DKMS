@@ -1,0 +1,41 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "schema": "wsprrypi-rp1-release-lock-v1",
+  "repository": "WsprryPi/RP1-GPCLK-DKMS",
+  "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sourceTree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "productVersion": "2.0.0",
+  "debianVersion": "2.0.0-1",
+  "classification": "release",
+  "published": true,
+  "qualification": false,
+  "compatibilityIdentities": {
+    "gpio4": "v2.0.0-rp1-gpio4",
+    "gpio20": "v2.0.0-rp1-gpio20"
+  },
+  "uapiSha256": {
+    "consumer": "83fa44644c01b62cf8c23a434411c5e29913c8825523294477a8fb5326d5406a",
+    "controller": "8c60b66ebee6b96cbee2666a93bf4475fea66287e2212967745d8dfeb05cfbb5"
+  },
+  "overlaySha256": {
+    "gpio4": "201c5388a9895b544b2013a83eca4882c2406019040eda400eee26923db1051a",
+    "gpio20": "078904fa58183ed1f4a502e9233782fc0a9bc7256e41754403f46276e616f6f5"
+  },
+  "runtime": {
+    "binding": "rp1-gpclk-runtime-binding-v1",
+    "readiness": "rp1-gpclk-runtime-readiness-v1",
+    "update": "rp1-gpclk-runtime-update-v1"
+  },
+  "assets": {
+    "SHA256SUMS": "3bfffe21c48a7a8a9d0fbecbcb109131dc3764b13233d907ab9c19bfc518a051",
+    "candidate-validation.json": "935b2c4ed7262a45a0dd445e8f194a5b83a3a75c763bd4c297ba4b4b569e53fa",
+    "release-metadata.json": "e714d4fd4b4cf8340d1c75a2335529aac86a63196efa9eb60f753d42f262e3de",
+    "rp1-gpclk-compatibility-manifest.json": "caba71f8693d4daa4685a5c5d02f1145ea1fd5839b0a3e4bc191788bcc99f32b",
+    "rp1-gpclk-dkms-2.0.0.tar.gz": "46ddb1f8e3a27be92355aa1c93ed0631bcb2101925cb9b62715cef079c85bcdb",
+    "rp1-gpclk-dkms-installation-manifest-v1.json": "a74c364b834dfaab949d38543cfee6495ad543b8a325401e0b4fd8fb5be00388",
+    "rp1-gpclk-dkms_2.0.0-1_all.deb": "3cd43828723d393dcb8a8c2ce51b3ff3b621e5837c9f57cd9dcaefb7e02c06cd"
+  },
+  "releaseTag": "v2.0.0",
+  "releaseUrl": "https://github.com/WsprryPi/RP1-GPCLK-DKMS/releases/tag/v2.0.0",
+  "fixture": "synthetic-only; publication fields simulate parser inputs"
+}

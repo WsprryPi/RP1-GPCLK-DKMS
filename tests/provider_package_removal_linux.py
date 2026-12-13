@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,36 @@ sys.path.insert(0, '/source/tests')
 import package_lifecycle_linux as lifecycle
 import provider_lifecycle as provider
 import version_identity
+
+
+def fixture_manifest(candidate, fixture, package):
+    policy = json.loads((Path(__file__).resolve().parents[1]/'release/lifecycle-version-fixture-v1.json').read_bytes())
+    assert all(fixture[key] == value for key, value in policy.items())
+    assert fixture['reproducible'] is True and fixture['sourceCommit'] == candidate['sourceCommit']
+    assert package.name == fixture['package'] and provider.sha256_file(package) == fixture['packageSha256']
+    version, native = fixture['version'], fixture['debianVersion']
+    inventory = fixture['packageInventory']
+    uapi = dict(candidate['uapi'], path=f'usr/src/{provider.PACKAGE_NAME}-{version}/include/uapi/linux/rp1_gpclk.h')
+    manifest = dict(candidate, productVersion=version, debianVersion=native, releaseTag='v'+version,
+                    package=dict(name=provider.PACKAGE_NAME, filename=version_identity.package_filename(native),
+                                 sha256=fixture['packageSha256']),
+                    packageInventory=inventory, uapi=uapi,
+                    packageInventorySha256=provider.sha256_bytes(provider.canonical(inventory)))
+    return provider.validate_manifest(manifest, tag='v'+version, tag_commit=fixture['sourceCommit'])
+
+
+def fixture_guard(source, directory, fixture):
+    # Reproduce the fixture's exact guard from the reviewed checkout. Never
+    # substitute the successor's version header or execute an archive helper.
+    builder = runpy.run_path(str(source/'scripts/build-lifecycle-version-fixture'))
+    header = 'include/rp1_gpclk/version.h'
+    rendered, _ = builder['render']({header: (0o644, (source/header).read_bytes())}, fixture)
+    digests = {item['path']: item['sha256'] for item in fixture['packageInventory']}
+    for name in ('package_preflight.py', 'version_identity.py', 'version.h'):
+        payload = rendered[header][1] if name == 'version.h' else (source/'scripts'/name).read_bytes()
+        assert provider.sha256_bytes(payload) == digests['usr/libexec/rp1-gpclk-dkms/'+name]
+        (directory/name).write_bytes(payload)
+    return directory/'package_preflight.py'
 
 
 def main():
@@ -58,42 +89,41 @@ def main():
         provider.ACTIVE_CREATED_DIRECTORIES = [str(path) for path in directories]
         args = argparse.Namespace(remove='true', record=record, root=Path('/'))
         with mock.patch.object(provider.platform, 'release', return_value=lifecycle.KERNELS[0]):
-            # Install genuine earlier RC1, discard its package, and exercise
-            # the production replacement coordinator without a rollback cache
-            # or network. An editable URL need not retain the old bytes.
-            previous_commit = '3cfcf234cb068753a98a04ae6a4b991d20620814'
-            previous_state = state/'previous'; previous_state.mkdir(mode=0o700)
-            previous_source = previous_state/'source'
-            subprocess.run(['git', 'clone', '--no-local', '/source', str(previous_source)], check=True)
-            subprocess.run(['git', '-C', str(previous_source), 'remote', 'set-url', 'origin',
-                            provider.REPOSITORY_URL], check=True)
-            subprocess.run(['git', '-C', str(previous_source), 'checkout', '--detach', previous_commit], check=True)
-            previous_assets = previous_state/'assets'
-            previous_version, previous_debian = version_identity.from_header(
-                (previous_source/'include/rp1_gpclk/version.h').read_text())
-            subprocess.run([str(previous_source/'scripts/build-release-candidate'),
-                            '--version', previous_version, '--source-commit', previous_commit,
-                            '--output', str(previous_assets), '--release'], check=True)
-            previous_manifest = json.loads((previous_assets/provider.MANIFEST_NAME).read_text())
-            assert previous_manifest['productVersion'] == previous_version
-            assert previous_manifest['debianVersion'] == previous_debian
-            transition = version_identity.transition(previous_version, previous_debian,
+            # Build a test-only receipt from the independently rebuilt passive
+            # fixture. Both packages derive from this checkout, at distinct versions.
+            previous_state = state/'previous'
+            previous_state.mkdir(mode=0o700)
+            fixture = json.loads((lifecycle.OLD.parent/'predecessor.json').read_bytes())
+            previous_manifest = fixture_manifest(manifest, fixture, lifecycle.OLD)
+            previous_version = previous_manifest['productVersion']
+            previous_commit = previous_manifest['sourceCommit']
+            transition = version_identity.transition(previous_version, previous_manifest['debianVersion'],
                 manifest['productVersion'], manifest['debianVersion'])
-            assert transition in ('same', 'replace', 'upgrade'), transition
-            same_tag = previous_manifest['releaseTag'] == manifest['releaseTag']
-            assert same_tag or transition in ('replace', 'upgrade')
-            assert previous_commit != manifest['sourceCommit']
+            assert transition == 'upgrade'
             previous_package = previous_state/previous_manifest['package']['filename']
-            shutil.copyfile(previous_assets/previous_package.name, previous_package)
+            shutil.copyfile(lifecycle.OLD, previous_package)
             previous_package.chmod(0o600)
-            previous_resolved = {'channel':'release', 'tag':previous_manifest['releaseTag'],
-                                 'commit':previous_commit, 'manifest':previous_manifest,
-                                 'packagePath':str(previous_package),
-                                 'checkout':provider.validate_checkout(str(previous_source), runner)}
-            provider.apply_release(previous_state, previous_resolved, record, Path('/'), runner)
+            # The predecessor is a synthetic build, with no separate Git ref.
+            # Seed its receipt only after native installation and verification.
+            provider.validate_candidate_before_update(resolved, runner)
+            provider.validate_package(previous_package, previous_manifest, runner)
+            guard = fixture_guard(source, previous_state, fixture)
+            provider.run_package_preflight(guard, 'unpack', runner, package=previous_package)
+            runner.run(['apt-get', 'install', '--no-install-recommends', '-y', str(previous_package)],
+                       passthrough=True)
+            provider.verify_installed_release(Path('/'), previous_manifest, runner)
+            artifacts = provider.validate_recorded_module_artifacts(provider.module_artifacts(Path('/')))
+            provider.atomic_json_new(record, {
+                'schema': provider.RECORD_SCHEMA, 'repository': provider.REPOSITORY,
+                'owner': 'RP1-GPCLK-DKMS', 'client': provider.ACTIVE_CLIENT,
+                'createdDirectories': provider.ACTIVE_CREATED_DIRECTORIES,
+                'channel': 'release', 'installationMethod': 'debian-package',
+                'tag': previous_manifest['releaseTag'], 'sourceCommit': previous_commit,
+                'manifest': previous_manifest, 'moduleArtifacts': artifacts,
+                'routeActivation': 'disabled', 'output': 'disabled', 'qualificationClaim': False})
             previous_receipt = record.read_bytes()
             previous_package.unlink()
-            (previous_assets/previous_package.name).unlink()
+            shutil.rmtree(previous_state)  # private, disposable guard inputs only
             assert not list(record.parent.glob('rp1-provider-migration.*'))
             provider.atomic_json(state/'plan.json', {
                 'schema':provider.STATE_SCHEMA, 'providerRepository':provider.REPOSITORY,
@@ -129,7 +159,7 @@ def main():
             assert not record.exists() and not provider.removal_pending_path(record).exists()
             assert all(not path.exists() for path in directories)
     result = {'status':'PASS', 'sourceCommit':manifest['sourceCommit'],
-              'sameTagReplacementWithoutOldPackage':same_tag,
+              'syntheticPredecessor':True,
               'versionUpgradeWithoutOldPackage':version_identity.compare(
                   previous_version, manifest['productVersion']) < 0,
               'nativeTransition':transition,

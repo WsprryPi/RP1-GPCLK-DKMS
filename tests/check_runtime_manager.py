@@ -401,16 +401,18 @@ class Tests(unittest.TestCase):
                 files.prune_removed_directories(expected_uid=os.geteuid())
             self.assertFalse(state.exists() or library.exists())
 
-    def test_removal_accepts_exact_predecessor_package_version(self):
-        for version in ('1.1.2', '1.1.3', '1.1.4'):
-            with self.subTest(version=version):
-                from version_identity import REPOSITORY, LIFECYCLE
-                receipt = dict(repository=REPOSITORY, lifecycle=LIFECYCLE, productVersion=version,
-                               debianVersion=version + '-1', payload={}, uapi={}, scripts={})
-                with patch.object(deploy.package_preflight, 'regular', side_effect=lambda _: json.dumps(receipt).encode()):
-                    files = deploy.RemovalFiles()
-                    self.assertEqual(files.package_version(Path('/fixture')), version + '-1')
-                    receipt['debianVersion'] = version + '-2'
+    def test_removal_requires_exact_passive_package_version(self):
+        from version_identity import DEBIAN, LIFECYCLE, REPOSITORY, VERSION
+        receipt = dict(repository=REPOSITORY, lifecycle=LIFECYCLE, productVersion=VERSION,
+                       debianVersion=DEBIAN, payload={}, uapi={}, scripts={})
+        with patch.object(deploy.package_preflight, 'regular', side_effect=lambda _: json.dumps(receipt).encode()):
+            files = deploy.RemovalFiles()
+            self.assertEqual(files.package_version(Path('/fixture')), DEBIAN)
+            for version, debian in [(VERSION, DEBIAN + '.1'), ('1.0.0', '1.0.0-1'),
+                                    ('1.1.2', '1.1.2-1'), ('1.1.3', '1.1.3-1'),
+                                    ('1.1.4', '1.1.4-1'), ('1.1.5', '1.1.5-1')]:
+                with self.subTest(version=version, debian=debian):
+                    receipt.update(productVersion=version, debianVersion=debian)
                     with self.assertRaisesRegex(ValueError, 'unsupported passive predecessor'):
                         files.package_version(Path('/fixture'))
 

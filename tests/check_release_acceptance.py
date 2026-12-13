@@ -16,7 +16,10 @@ A = importlib.util.module_from_spec(spec); spec.loader.exec_module(A)
 
 class Tests(unittest.TestCase):
     def setUp(self):
-        self.lock = json.loads(A.LOCK_PATH.read_bytes())
+        self.load_fixture(A.LOCK_PATH)
+
+    def load_fixture(self, path):
+        self.lock = json.loads(path.read_bytes())
         self.source = Path('/fixture/provider')
         self.assets = {name: name.encode() for name in self.lock['assets']}
         self.metadata = {name: self.lock[name] for name in
@@ -28,13 +31,14 @@ class Tests(unittest.TestCase):
                 for route, identity in self.lock['compatibilityIdentities'].items()},
             uapi={file: {'sha256': self.lock['uapiSha256'][name]} for name, file in
                 (('consumer', 'rp1_gpclk.h'), ('controller', 'rp1_route_admin.h'))})
-        self.package = 'rp1-gpclk-dkms_1.0.1-1_all.deb'
-        inventory = [{'path': 'usr/src/rp1-gpclk-dkms-1.0.1/include/uapi/linux/rp1_gpclk.h',
+        version = self.lock['productVersion']
+        self.package = A.installer.package_filename(self.lock['debianVersion'])
+        inventory = [{'path': f'usr/src/rp1-gpclk-dkms-{version}/include/uapi/linux/rp1_gpclk.h',
                       'type': 'file', 'mode': '0644', 'sha256': self.lock['uapiSha256']['consumer']}]
         self.manifest = {'schema': A.installer.MANIFEST_SCHEMA, 'schemaVersion': 1,
-            'repository': A.installer.REPOSITORY, 'releaseTag': 'v1.0.1',
-            'sourceCommit': self.lock['sourceCommit'], 'productVersion': '1.0.1',
-            'debianVersion': '1.0.1-1', 'dkmsModule': 'rp1-gpclk-dkms',
+            'repository': A.installer.REPOSITORY, 'releaseTag': 'v'+version,
+            'sourceCommit': self.lock['sourceCommit'], 'productVersion': version,
+            'debianVersion': self.lock['debianVersion'], 'dkmsModule': 'rp1-gpclk-dkms',
             'kernelModule': 'rp1_gpclk_dkms', 'releaseChannel': 'release',
             'administrationProtocol': A.installer.ADMIN_PROTOCOL,
             'package': {'name': 'rp1-gpclk-dkms', 'filename': self.package,
@@ -62,6 +66,14 @@ class Tests(unittest.TestCase):
             package.assert_called_once()
             return result
 
+    def test_synthetic_release_locks_match_generated_bytes(self):
+        for path in (A.LOCK_PATH, A.LOCK_PATH.with_name('synthetic-release-2.0.0.json')):
+            self.load_fixture(path)
+            self.assertEqual(self.lock, json.loads(path.read_bytes()))
+            self.assertEqual(self.lock['repository'], A.installer.REPOSITORY)
+            self.assertEqual(self.lock['runtime']['binding'], A.installer.RUNTIME_BINDING_CONTRACT)
+            self.validate()
+
     def test_scoped_positive_does_not_install_or_claim_publication(self):
         result = self.validate()
         self.assertEqual(result['providerSelection'], 'release')
@@ -70,7 +82,7 @@ class Tests(unittest.TestCase):
             self.assertIs(result[field], False)
 
     def test_installer_selects_patch_over_original_release(self):
-        original_lock = json.loads((ROOT/'tests/fixtures/synthetic-release-1.0.0.json').read_bytes())
+        original_lock = json.loads((ROOT/'tests/fixtures/synthetic-release-2.0.0.json').read_bytes())
         current = self.publication()
         original = copy.deepcopy(current)
         original.update(tag_name=original_lock['releaseTag'], html_url=original_lock['releaseUrl'])
@@ -79,7 +91,7 @@ class Tests(unittest.TestCase):
              'browser_download_url': original_lock['releaseUrl'].replace('/tag/', '/download/') + '/' + name}
             for name, digest in original_lock['assets'].items()]
         selected = A.installer.select_release([original, current])
-        self.assertEqual(selected['tag_name'], 'v1.0.1')
+        self.assertEqual(selected['tag_name'], 'v2.0.1')
         self.assertEqual(A.installer.source_selector('auto', 'production'), ('release', None))
         self.assertEqual(A.installer.source_selector('auto', 'development'), ('release', None))
         self.assertEqual(A.installer.source_selector('devel', 'development'), ('devel', None))
@@ -121,7 +133,7 @@ class Tests(unittest.TestCase):
             lambda x: x['runtime'].update(binding='rp1-gpclk-runtime-binding-v2'),
             lambda x: x['runtime'].update(readiness='wrong'), lambda x: x['runtime'].update(update='wrong'),
             lambda x: x['routes']['gpio4'].update(compatibilityId='v0.9.0-pi5'),
-            lambda x: x['routes']['gpio20'].update(compatibilityId='v1.0.1-rp1-gpio4'),
+            lambda x: x['routes']['gpio20'].update(compatibilityId='v2.0.1-rp1-gpio4'),
             lambda x: x['uapi']['rp1_gpclk.h'].update(sha256='f'*64),
             lambda x: x['uapi']['rp1_route_admin.h'].update(sha256='f'*64)]
         for index, mutate in enumerate(mutations):
@@ -163,7 +175,7 @@ class Tests(unittest.TestCase):
         result = A.validate_publication(client, self.lock)
         self.assertTrue(result['publicationVerified'])
         self.assertTrue(result['productionSelectable'])
-        client.json.assert_called_once_with(A.installer.API_BASE + '/releases/tags/v1.0.1')
+        client.json.assert_called_once_with(A.installer.API_BASE + '/releases/tags/v2.0.1')
         for flag in (False, None):
             ordinary = self.publication()
             if flag is None: ordinary.pop('immutable')
@@ -172,7 +184,7 @@ class Tests(unittest.TestCase):
             self.assertTrue(A.validate_publication(client, self.lock)['publicationVerified'])
         mutations = [lambda x: x.update(draft=True),
             lambda x: x.update(published_at=None),
-            lambda x: x.update(tag_name='v1.0.0'), lambda x: x.update(html_url='https://example.invalid'),
+            lambda x: x.update(tag_name='v2.0.0'), lambda x: x.update(html_url='https://example.invalid'),
             lambda x: x['assets'].pop(),
             lambda x: x['assets'][0].update(digest='sha256:' + '0'*64),
             lambda x: x['assets'][0].update(browser_download_url='https://example.invalid/asset'),
@@ -190,7 +202,7 @@ class Tests(unittest.TestCase):
     def test_unpublished_release_selection_remains_unavailable(self):
         with self.assertRaisesRegex(A.installer.ContractError, 'no eligible'):
             A.installer.select_release([])
-        self.assertFalse(A.installer.release_candidate({'tag_name': 'v1.0.1', 'published_at': None,
+        self.assertFalse(A.installer.release_candidate({'tag_name': 'v2.0.1', 'published_at': None,
             'draft': False, 'prerelease': False, 'immutable': False, 'assets': []}))
 
     def test_production_resolution_uses_installer_and_rejects_substitution(self):
@@ -212,8 +224,8 @@ class Tests(unittest.TestCase):
                 git.assert_called_once_with(mock.ANY, self.source, 'rev-parse', 'HEAD^{tree}')
                 apply.assert_not_called()
                 mutations = [lambda x: x.update(channel='development'),
-                    lambda x: x.update(tag='v1.0.0'), lambda x: x.update(commit='0'*40),
-                    lambda x: x['manifest'].update(debianVersion='1.0.1-2'),
+                    lambda x: x.update(tag='v2.0.0'), lambda x: x.update(commit='0'*40),
+                    lambda x: x['manifest'].update(debianVersion='2.0.1-2'),
                     lambda x: x['manifest']['package'].update(sha256='0'*64)]
                 for index, mutate in enumerate(mutations):
                     bad = copy.deepcopy(resolved); mutate(bad); download.return_value = bad

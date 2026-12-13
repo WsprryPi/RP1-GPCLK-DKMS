@@ -98,6 +98,9 @@ def input_identity(candidate, predecessor, image_id, commit):
     manifest = decode(read_regular(candidate / 'rp1-gpclk-dkms-installation-manifest-v1.json'))
     old = decode(read_regular(predecessor / 'predecessor.json'))
     require(manifest['sourceCommit'] == commit, 'candidate source differs from checkout')
+    require(old.get('sourceCommit') == commit and old.get('reproducible') is True and
+            old.get('previouslyPublished') is False and old.get('classification') == 'synthetic-lifecycle-fixture',
+            'predecessor must be an unpublished reproducible fixture from the same source')
     def package(directory, name, expected):
         require(isinstance(name, str) and Path(name).name == name and name.endswith('.deb'),
                 'invalid package basename')

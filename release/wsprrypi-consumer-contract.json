@@ -32,11 +32,11 @@
     "type"
   ],
   "stableChannel": "release",
-  "tagForm": "vMAJOR.MINOR.PATCH",
+  "tagForm": "vSEMVER",
   "selectionRequires": [
     "published",
     "non-draft",
-    "non-prerelease"
+    "supported-provider-identity"
   ],
   "runtimeBinding": "rp1-gpclk-runtime-binding-v1",
   "runtimeUpdate": "rp1-gpclk-runtime-update-v1",
@@ -44,7 +44,8 @@
   "deferredAcceptance": [
     "Physical execution and RF qualification remain separate from lifecycle/interface acceptance"
   ],
-  "providerRepository": "WsprryPi/RP1-GPIO-CLK-DKMS",
+  "providerRepositoryId": 1334244961,
+  "providerRepository": "WsprryPi/RP1-GPCLK-DKMS",
   "runtimeReadiness": "rp1-gpclk-runtime-readiness-v1",
   "providerLifecycle": "rp1-gpclk-provider-lifecycle-v1",
   "providerIdentity": "rp1-gpclk-provider-identity-v1",

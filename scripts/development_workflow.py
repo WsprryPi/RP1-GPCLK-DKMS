@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exact-source RP1-GPIO-CLK-DKMS development lifecycle.
+"""Exact-source RP1-GPCLK-DKMS development lifecycle.
 
 This deliberately does not create or consume release identity.  Mutating
 operations write an attributable rollback record before changing host state.
 """
 
 from __future__ import annotations
-from version_identity import compare as compare_versions, parse as parse_version, from_header
+from version_identity import REPOSITORY, require_supported_product, compare as compare_versions, parse as parse_version, from_header
 
 import argparse
 import bz2
@@ -143,6 +143,14 @@ def render(source: pathlib.Path, output: pathlib.Path, allow_dirty: bool,
            runtime_controller: bool = False) -> pathlib.Path:
     source, output = source.resolve(), output.absolute()
     version = canonical_module_version(source)
+    try:
+        require_supported_product(version)
+    except ValueError as error:
+        raise Failure(str(error)) from error
+    repository_url = git(source, "config", "--get", "remote.origin.url").strip()
+    if repository_url not in (f'https://github.com/{REPOSITORY}.git', f'https://github.com/{REPOSITORY}',
+                              f'git@github.com:{REPOSITORY}.git', f'ssh://git@github.com/{REPOSITORY}.git'):
+        raise Failure("development repository ownership is unknown")
     if output.exists():
         raise Failure(f"destination already exists: {output}")
     commit = git(source, "rev-parse", "HEAD").strip()
@@ -210,11 +218,10 @@ def render(source: pathlib.Path, output: pathlib.Path, allow_dirty: bool,
                                 "afterSha256": item["sha256"], "operation": "replace-module-version-placeholder"})
         if [item["path"] for item in changes] != ["dkms.conf"]:
             raise Failure("renderer performed an unapproved transformation")
-        repository_url = run([tool("git") or "git", "-C", str(source), "config", "--get", "remote.origin.url"], check=False).stdout.strip()
         manifest = {
             "schema": SCHEMA, "classification": "source-development", "qualification": False,
             "createdAtUnix": int(time.time()), "repository": str(source),
-            "repositoryUrl": repository_url or None,
+            "repositoryUrl": f"https://github.com/{REPOSITORY}.git",
             "sourceCommit": commit,
             "sourceState": "dirty-explicitly-allowed" if dirty else "clean", "sourceStatus": status.splitlines(),
             "renderedVersion": version, "packageName": PACKAGE, "dkmsName": PACKAGE,
@@ -247,6 +254,13 @@ def load_manifest(path: pathlib.Path) -> dict[str, Any]:
         raise Failure("not a valid source-development manifest")
     if value.get("moduleName") != CANONICAL_MODULE or value.get("dkmsName") != PACKAGE:
         raise Failure("manifest module identity mismatch")
+    try:
+        require_supported_product(value.get('renderedVersion'))
+    except ValueError as error:
+        raise Failure(str(error)) from error
+    if value.get('repositoryUrl') not in (f'https://github.com/{REPOSITORY}.git',
+                                          f'https://github.com/{REPOSITORY}'):
+        raise Failure("development repository ownership is unknown")
     if "buildProfile" not in value:
         value["buildProfile"] = "ordinary"
     if value.get("buildProfile") not in {"ordinary", "runtime-controller"}:
@@ -426,10 +440,7 @@ def transition_preflight(version: str, kernel: str, dkms_status: list[str],
     if any(candidates[name] for name in unexpected):
         raise Failure("installed module set differs from the selected development profile")
     if destination.exists() or destination.is_symlink():
-        prior = owned_source(destination, previous)
-        if prior.get('repositoryUrl') not in ('https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS.git',
-                                               'https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS'):
-            raise Failure("predecessor repository ownership is unknown; explicit maintainer removal required")
+        owned_source(destination, previous)
         return destination
     if dkms_status or any(candidates.values()) or loaded.exists() or loaded_controller.exists():
         raise Failure("orphan module/DKMS instance without attributable development source")

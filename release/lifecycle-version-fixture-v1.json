@@ -1,8 +1,8 @@
 {
   "SPDX-License-Identifier": "MIT",
   "schema": "rp1-gpclk-lifecycle-version-fixture-v1",
-  "version": "0.0.0",
-  "debianVersion": "0.0.0-1",
+  "version": "2.0.0-0",
+  "debianVersion": "2.0.0~0-1",
   "classification": "synthetic-lifecycle-fixture",
   "previouslyPublished": false,
   "profile": "runtime-controller",

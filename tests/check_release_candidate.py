@@ -229,6 +229,8 @@ class FormatTests(unittest.TestCase):
         for name, needle, replacement in (
             ('debian/rules', b'python3 scripts/version_identity.py version', b'false'),
             ('debian/changelog', b'@DEBIAN_VERSION@', b'wrong'),
+            ('release/wsprrypi-consumer-contract.json', b'WsprryPi/RP1-GPCLK-DKMS', b'foreign/repository'),
+            ('release/wsprrypi-consumer-contract.json', b'1334244961', b'1334244962'),
             ('dkms.conf', b'#MODULE_VERSION#', b'wrong'),
             ('include/rp1_gpclk/version.h', VERSION.encode(), b'invalid'),
             ('include/rp1_gpclk/compatibility.h', b'RP1_GPCLK_COMPATIBILITY_VERSION RP1_GPCLK_MODULE_VERSION', b'broken'),

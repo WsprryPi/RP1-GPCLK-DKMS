@@ -63,6 +63,12 @@ class Tests(unittest.TestCase):
         self.patch.stop()
         self.temp.cleanup()
 
+    def test_historical_package_source_is_not_an_upgrade_input(self):
+        for version in ('1.0.0', '1.1.5', '1.0.0-conflict'):
+            source = self.root / 'usr/src' / ('rp1-gpclk-dkms-' + version)
+            with self.assertRaisesRegex(ValueError, 'historical'):
+                guard.installed_version(self.root, {source})
+
     def test_foreign_unbuilt_registration_and_different_version(self):
         root = self.root
         base = root/'var/lib/dkms/rp1-gpclk-dkms'
@@ -220,17 +226,21 @@ class Tests(unittest.TestCase):
         for commit in ('main', 'a'*12, 'G'*40):
             with self.assertRaises(ValueError): builder['select'](commit, record)
         files = {'include/rp1_gpclk/version.h': (0o644,
-            b'#define RP1_GPCLK_MODULE_VERSION "1.2.3"\n')}
+            b'#define RP1_GPCLK_MODULE_VERSION "2.2.3"\n#define RP1_GPCLK_DEBIAN_REVISION "3"\n')}
         for name in ('rules', 'control', 'rp1-gpclk-dkms.preinst',
                      'rp1-gpclk-dkms.postinst', 'rp1-gpclk-dkms.prerm'):
             files['debian/'+name] = (0o644, (ROOT/'debian'/name).read_bytes())
         rendered, changes = builder['render'](files, record)
-        self.assertIn(b'"0.0.0"', rendered['include/rp1_gpclk/version.h'][1])
+        self.assertIn(('"' + record['version'] + '"').encode(), rendered['include/rp1_gpclk/version.h'][1])
+        for version, native in [('1.0.0', '1.0.0-1'), (VERSION, DEBIAN), (record['version'], '2.0.0-9')]:
+            with self.assertRaises(ValueError):
+                builder['render'](files, dict(record, version=version, debianVersion=native))
         self.assertIn(b'Synthetic passive version', rendered['debian/changelog'][1])
         for name in files:
             if name.startswith('debian/'):
                 self.assertEqual(rendered[name], files[name])
-        self.assertEqual(changes, [])
+        self.assertEqual(changes, ['include/rp1_gpclk/version.h', 'debian/changelog'])
+        self.assertIn(b'RP1_GPCLK_DEBIAN_REVISION "1"', rendered[changes[0]][1])
         with self.assertRaises(ValueError):
             builder['render']({'include/rp1_gpclk/version.h': (0o644, b'no version')}, record)
 
@@ -438,6 +448,8 @@ def result_inputs(root):
     (candidate/'rp1-gpclk-dkms-installation-manifest-v1.json').write_text(json.dumps({
         'sourceCommit': COMMIT, 'package': {'filename': 'package.deb', 'sha256': digest}}))
     (predecessor/'predecessor.json').write_text(json.dumps({
+        'sourceCommit': COMMIT, 'classification': 'synthetic-lifecycle-fixture',
+        'previouslyPublished': False, 'reproducible': True,
         'package': 'package.deb', 'packageSha256': digest}))
     return candidate, predecessor
 
@@ -526,6 +538,14 @@ class ResultTests(unittest.TestCase):
         candidate, predecessor = result_inputs(self.root)
         identity = results.input_identity(candidate, predecessor, IMAGE, COMMIT)
         self.assertEqual(identity['sourceCommit'], COMMIT)
+        metadata = predecessor/'predecessor.json'
+        original = json.loads(metadata.read_bytes())
+        for field, changed in [('sourceCommit', '1'*40), ('previouslyPublished', True),
+                               ('reproducible', False), ('classification', 'release')]:
+            metadata.write_text(json.dumps({**original, field: changed}))
+            with self.assertRaisesRegex(ValueError, 'predecessor'):
+                results.input_identity(candidate, predecessor, IMAGE, COMMIT)
+        metadata.write_text(json.dumps(original))
         (candidate/'package.deb').write_bytes(b'changed')
         with self.assertRaises(ValueError): results.input_identity(candidate, predecessor, IMAGE, COMMIT)
 

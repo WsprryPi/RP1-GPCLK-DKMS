@@ -18,6 +18,12 @@ maintained checkout. Generated packages, source trees, receipts, and manifests
 contain resolved identities. Installed helpers and retained runtime bundles carry
 their own exact canonical header and helper, independent of a newer checkout.
 
+Provider selection and installation require product major version 2 or later
+and the [provider identity checks](provider-lifecycle.md). The two historical
+lineages share version numbers. Neither tag spelling nor a matching repository
+name establishes compatibility. The product boundary leaves the UAPI, runtime
+protocols, module names and Debian package name unchanged.
+
 SemVer compares numeric components and prerelease identifiers; build metadata
 has no precedence. Debian versions map prereleases to `~` and retain an independent
 packaging revision. Native comparisons use `dpkg --compare-versions`. An upgrade

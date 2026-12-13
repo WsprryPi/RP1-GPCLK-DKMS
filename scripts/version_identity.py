@@ -9,7 +9,8 @@ import json
 import re
 import subprocess
 
-REPOSITORY = 'WsprryPi/RP1-GPIO-CLK-DKMS'
+REPOSITORY = 'WsprryPi/RP1-GPCLK-DKMS'
+REPOSITORY_ID = 1334244961
 LIFECYCLE = 'passive-dkms-v1'
 PACKAGE = 'rp1-gpclk-dkms'
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?')
@@ -26,6 +27,12 @@ def parse(value):
     if any(v.isdigit() and len(v) > 1 and v.startswith('0') for v in identifiers):
         raise ValueError('numeric prerelease identifier has a leading zero')
     return (int(major), int(minor), int(patch)), identifiers, build
+
+
+def require_supported_product(value):
+    # Keep generic SemVer parsing available for diagnostics and ordering.
+    if parse(value)[0][0] < 2:
+        raise ValueError('historical provider identity; recover and retire through its original owner before clean installation')
 
 
 def compare(left, right):

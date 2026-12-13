@@ -17,12 +17,30 @@ Neither side reconstructs the other's private recovery plans.
 
 `identity` returns one bounded JSON envelope with integer `schemaVersion: 1`,
 `contract: rp1-gpclk-provider-lifecycle-v1`, the operation, and `status: ok`.
-Its sole repository authority is `WsprryPi/RP1-GPIO-CLK-DKMS`. Other repository
+Its sole repository authority is `WsprryPi/RP1-GPCLK-DKMS`. Other repository
 identities and application-owned receipt imports are rejected. Its `providerIdentity` has the `rp1-gpclk-provider-identity-v1` contract and
 reports repository/module, product and Debian versions, runtime/lifecycle
 interfaces, lifecycle capabilities, both route compatibility identities, and
 canonical consumer/controller UAPI hashes. The canonical version header is the
 only product-version declaration. Python assignment syntax is not an interface.
+
+Online release selection checks the GitHub repository name and numeric ID
+`1334244961`. Automatic and explicit selections require a `v`-prefixed product
+tag with major version 2 or later. No historical release is a fallback.
+
+Before invoking selected helpers, the trusted caller verifies that the exact
+commit is a strict descendant of `3cbc438324d62d16bf325ea8a39e2f081a43ba7c`.
+This applies to tagged sources, exact commits, devel and local snapshots.
+The committed consumer contract must identify the same repository, ID and
+runtime interfaces. The canonical header must identify a supported product.
+Missing ancestry or conflicting evidence stops selection. Local verification
+does not query GitHub. Consumers selecting the facade itself must enforce
+the same boundary before executing it.
+
+A historical receipt, including one with the current repository name, does
+not establish ownership. Preserve its evidence and station data. Recover and
+retire it with its original owner before a clean installation. Never rewrite
+or import it into a current installation.
 
 Consumer requirements contain an integer schema version, required interface
 contracts, canonical UAPI hashes, and lifecycle capabilities. Product numbers

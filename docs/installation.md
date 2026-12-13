@@ -10,6 +10,13 @@ the independently maintained provider, checks identities and prerequisites,
 and establishes managed route administration. Installing a second copy by hand
 can conflict with the ownership information needed for updates and recovery.
 
+Use a WsprryPi installer that explicitly supports WsprryPi/RP1-GPCLK-DKMS
+and a verified provider from the 2.x generation or later. A matching
+repository name alone cannot identify a compatible installation. If an
+earlier provider is present, stop and use its original recovery and removal
+procedure before installing. Preserve station settings, databases and
+credentials. Do not edit ownership records or select a historical tag.
+
 ## Before you begin
 
 You need:
@@ -85,9 +92,9 @@ stops installation; no alternate hardware backend is substituted.
 Standalone package installation is intended for administrators maintaining an
 explicit deployment. The source package alone does not provide a complete
 WsprryPi runtime setup. Before using that path, review the repository's
-[package lifecycle procedure](https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS/blob/devel/engineering/operations/package-lifecycle.md),
-[packaging prerequisites](https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS/blob/devel/engineering/operations/debian-packaging.md),
-and [signing policy](https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS/blob/devel/engineering/operations/signing.md).
+[package lifecycle procedure](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/devel/engineering/operations/package-lifecycle.md),
+[packaging prerequisites](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/devel/engineering/operations/debian-packaging.md),
+and [signing policy](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/devel/engineering/operations/signing.md).
 
 Do not apply firmware overlays, force-load modules, or edit boot configuration
 over a WsprryPi-managed runtime to work around an installer refusal. Preserve

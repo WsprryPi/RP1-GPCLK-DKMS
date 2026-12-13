@@ -240,15 +240,6 @@ class Host:
             expected = value['application'] if restoration is None else restoration
             self.files.verify_restoration(expected, observe=observe)
             system = self.update_system()
-            checkpoint = read_update_intent(self.files) if restoration is not None else None
-            verify_inhibited = None
-            if checkpoint and checkpoint['version'] == 2:
-                def check_stopped_service():
-                    if not system.inhibitor() or observe()['wasActive']:
-                        raise ValueError('recovered update lost its stopped and inhibited service')
-                verify_inhibited = check_stopped_service
-                if self.files.read(deployment.LAST_DEPLOYMENT) is not None:
-                    verify_inhibited()
             journal = system.read_record(activation.JOURNAL)
             transactions = None
             if journal is not None and journal.get('phase') == 'recovered-inhibited':
@@ -281,8 +272,7 @@ class Host:
                     transactions = activation.recovered_route_retirement(system)
                     if transactions is not None:
                         system.retire_transactions(transactions)
-            deployment.remove(self.files, value, approved, restoration=restoration, observe=observe,
-                              verify_inhibited=verify_inhibited)
+            deployment.remove(self.files, value, approved, restoration=restoration, observe=observe)
         self.files.prune_removed_directories()
         return {'status': 'removed-exact-deployment'}
 
@@ -380,35 +370,6 @@ class Host:
             raise ValueError('pending deployment differs from retained inverse')
         return admin.strict_json(raw or pending) if raw or pending else None
 
-    def predecessor_call(self, request, operation, approved=None):
-        bound = self.binding()
-        if bound.get('status') != 'valid':
-            raise ValueError('predecessor runtime binding is unavailable')
-        runtime_binding.validate_for_removal(bound['value'])
-        if any(item.get('status') != 'exact' for item in self.artifacts(bound).values()):
-            raise ValueError('predecessor recovery helper artifacts differ')
-        entry = '/usr/lib/rp1-gpclk-dkms/runtime_provider.py'
-        command = ['/usr/bin/python3', '-B', entry, operation, '--source-commit', request['sourceCommit']]
-        for field, flag in (('bindingSha256', '--binding-sha256'), ('artifactSetSha256', '--artifact-set-sha256'), ('deploymentPlanSha256', '--deployment-sha256')):
-            if request[field] is not None:
-                command.extend((flag, request[field]))
-        if approved is not None:
-            command.extend(('--plan-sha256', approved))
-        reply = subprocess.run(command, check=True, capture_output=True, text=True, timeout=120)
-        value = admin.strict_json(reply.stdout)
-        if (value.get('contract') != UPDATE_CONTRACT or type(value.get('schemaVersion')) is not int or value['schemaVersion'] != 1 or
-                value.get('operation') != operation or value.get('identity') != request or
-                value.get('status') not in ('planned', 'prepared') or
-                not isinstance(value.get('postconditions'), dict) or
-                set(value['postconditions']) != {'runtimeAbsent', 'transmissionAuthorized'} or
-                value['postconditions']['transmissionAuthorized'] is not False or
-                value['postconditions']['runtimeAbsent'] is not (value['status'] == 'prepared') or
-                (operation == 'update-execute' and value.get('planSha256') != approved)):
-            raise ValueError('predecessor recovery response differs')
-        if operation == 'update-plan' and (not isinstance(value.get('plan'), dict) or canonical_digest(value['plan']) != value.get('planSha256')):
-            raise ValueError('predecessor recovery plan digest differs')
-        return value
-
     def previous_kernel_update_plan(self, binding, retained):
         """Prove inactive, attributable old-kernel state without enabling it."""
         deployment.validate_update_inverse(retained, binding)
@@ -502,22 +463,11 @@ def read_update_intent(files):
     fields = {'version', 'identity', 'bootId', 'deploymentSha256', 'companionSha256',
               'serviceFragment', 'application'}
     version = intent.get('version')
-    if version == 2:
-        fields |= {'disposition', 'journalSha256'}
-        digests = intent.get('journalSha256')
-        if (intent.get('disposition') != 'keep-stopped' or not isinstance(digests, dict) or
-                set(digests) != {*activation.RETIREMENT_TRANSACTIONS, 'activation.json'} or
-                any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in digests.values())):
-            raise ValueError('invalid recovered update evidence or disposition')
-    if (set(intent) != fields or type(version) is not int or version not in (1, 2) or
+    if (set(intent) != fields or type(version) is not int or version != 1 or
             any(not isinstance(intent[key], str) or not re.fullmatch('[0-9a-f]{64}', intent[key])
                 for key in ('deploymentSha256', 'companionSha256'))):
         raise ValueError('invalid application update checkpoint fields')
     application.validate_neutral_capture(intent['application'], require_backend=True)
-    if version == 2 and (not isinstance(intent['identity'], dict) or
-                         intent['identity'].get('sourceCommit') != runtime_binding.V111_SOURCE or
-                         intent['application']['wasActive']):
-        raise ValueError('recovered update checkpoint lacks a stopped predecessor')
     return intent
 
 
@@ -556,18 +506,8 @@ def update_application(host, request, binding, retained, pending, saved, action)
     else:
         companion = saved['companionSha256']
     inhibited = system.inhibitor()
-    recovery = None
     if saved is None and (inhibited or pending):
-        if (pending or action != 'remove-deployment' or request['sourceCommit'] != runtime_binding.V111_SOURCE
-                or binding['value']['kernel'] != host.running_kernel()):
-            raise ValueError('interrupted preparation lacks pre-inhibition application evidence')
-        recovery = activation.interrupted_update_evidence(system)
-    if saved is not None and saved['version'] == 2:
-        if action not in ('remove-deployment', 'finish-update'):
-            raise ValueError('recovered update no longer has an inactive inverse deployment')
-        activation.verify_update_retirement(system, saved['journalSha256'])
-        if not finishing and not inhibited and not (pending and host.files.read(deployment.LAST_DEPLOYMENT) is None):
-            raise ValueError('owned update inhibitor disappeared before inverse deployment')
+        raise ValueError('interrupted preparation lacks pre-inhibition application evidence')
     current, fragment = capture_update_service(host, companion, saved)
     if saved is None:
         original = retained['application']
@@ -578,10 +518,6 @@ def update_application(host, request, binding, retained, pending, saved, action)
             raise ValueError('legacy restoration intent is unproven')
         intent = {'version': 1, 'identity': request, 'bootId': boot, 'deploymentSha256': inverse,
                 'companionSha256': companion, 'serviceFragment': fragment, 'application': current}
-        if recovery is not None:
-            if current['wasActive']:
-                raise ValueError('recovered update requires a stopped application')
-            intent.update(version=2, disposition='keep-stopped', journalSha256=recovery)
         return intent
     expected = saved['application']
     application.verify_neutral_intent(expected, current)
@@ -635,6 +571,8 @@ def update_plan(host, request):
             action, detail = 'remove-deployment', host.deployment_removal_plan()
     if binding.get('status') == 'valid':
         value = binding['value']
+        if value.get('productVersion') != runtime_binding.PRODUCT_VERSION:
+            raise ValueError('unsupported predecessor runtime identity')
         if (value['sourceCommit'] != request['sourceCommit'] or
                 (request['bindingSha256'] is not None and
                  binding['sha256'] != request['bindingSha256']) or
@@ -643,8 +581,6 @@ def update_plan(host, request):
             raise ValueError('update installation identity mismatch')
         if value['kernel'] != host.running_kernel():
             action, detail = host.previous_kernel_update_plan(binding, retained)
-        elif value['productVersion'] == '1.0.0':
-            action, detail = 'prepare-predecessor', host.predecessor_call(request, 'update-plan')
         elif action != 'remove-deployment':
             if (not result['artifacts'] or any(item.get('status') != 'exact'
                     for item in result['artifacts'].values())):
@@ -699,7 +635,7 @@ def update_plan(host, request):
     elif binding.get('status') != 'absent':
         raise ValueError('update binding is invalid')
     intent = None
-    if action not in ('prepared', 'prepare-predecessor'):
+    if action != 'prepared':
         if retained is not None and not pending:
             # Recovery can stop a socket. It cannot undo enablement or replace
             # a substituted unit fragment to make inverse deployment eligible.
@@ -761,20 +697,6 @@ def installation_status(host):
 
 
 def update_execute(host, request, approved):
-    initial = update_plan(host, request)
-    if initial['plan']['action'] == 'prepare-predecessor':
-        if initial['planSha256'] != approved:
-            raise ValueError('stale update plan; inspect and plan again before mutation')
-        # The authenticated predecessor owns this lock and revalidates its digest.
-        # Holding it in the parent would deadlock the child recovery operation.
-        host.predecessor_call(request, 'update-execute', initial['plan']['evidence']['planSha256'])
-        following = update_plan(host, request)
-        if following['planSha256'] == approved:
-            raise ValueError('predecessor update did not advance; preserve evidence and re-plan')
-        return {'schemaVersion': 1, 'contract': UPDATE_CONTRACT,
-                'operation': 'update-execute', 'identity': request,
-                'planSha256': approved, 'status': following['status'],
-                'postconditions': following['postconditions']}
     with host.update_lock():
         reviewed = update_plan(host, request)
         if reviewed['planSha256'] != approved:
@@ -788,10 +710,8 @@ def update_execute(host, request, approved):
             if update_plan(host, request) != reviewed:
                 raise ValueError('update plan changed before first effect')
         def observe_restoration():
-            if intent['version'] == 2:
-                if read_update_intent(host.files) != intent:
-                    raise ValueError('recovered update checkpoint changed during inverse deployment')
-                activation.verify_update_retirement(host.update_system(), intent['journalSha256'])
+            if read_update_intent(host.files) != intent:
+                raise ValueError('application update checkpoint changed during inverse deployment')
             current, _ = capture_update_service(host, intent['companionSha256'], intent)
             return current
 
@@ -838,9 +758,6 @@ def update_execute(host, request, approved):
                 'operation': 'update-execute', 'identity': request,
                 'planSha256': approved, 'status': following['status'],
                 'postconditions': following['postconditions']}
-        if following['status'] == 'prepared' and intent and intent['version'] == 2:
-            reply['applicationOutcome'] = ('administrator-masked' if intent['application']['administratorMasked']
-                                           else 'kept-stopped')
         return reply
 
 

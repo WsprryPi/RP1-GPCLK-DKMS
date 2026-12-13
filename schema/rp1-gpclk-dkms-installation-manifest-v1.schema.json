@@ -30,7 +30,7 @@
       "const": 1
     },
     "repository": {
-      "const": "WsprryPi/RP1-GPIO-CLK-DKMS"
+      "const": "WsprryPi/RP1-GPCLK-DKMS"
     },
     "productVersion": {
       "type": "string",

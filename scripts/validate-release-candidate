@@ -37,7 +37,7 @@ _cache = tempfile.TemporaryDirectory(prefix='rp1-isolated-python-', dir='/tmp')
 sys.pycache_prefix = _cache.name
 sys.path.insert(0, str(_root/'scripts'))
 import jsonschema
-from version_identity import expand
+from version_identity import REPOSITORY, REPOSITORY_ID, expand, require_supported_product
 from release_contract import (ASSETS, BEHAVIOR, COMPATIBILITY, DEB, DEBIAN, MANIFEST,
     METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, build_environment, canonical,
     checksum_bytes, command, epoch, git, inventory, package_members, read_json,
@@ -143,7 +143,7 @@ def _validate_snapshot(candidate, commit, release=False):
             metadata['sourceTree'] == tree and metadata['productVersion'] == VERSION and
             metadata['debianVersion'] == DEBIAN and metadata['intendedTag'] == 'v'+VERSION and
             metadata['releaseTag'] == ('v'+VERSION if release else None) and
-            metadata['releaseUrl'] == ('https://github.com/WsprryPi/RP1-GPIO-CLK-DKMS/releases/tag/v'+VERSION if release else None) and
+            metadata['releaseUrl'] == (f'https://github.com/{REPOSITORY}/releases/tag/v'+VERSION if release else None) and
             metadata['githubAssetDigest'] is None,
             'candidate/development/publication provenance mismatch')
     require(metadata['sourceArchive'] == {'filename': SOURCE, 'sha256': sha(source)}, 'source archive provenance mismatch')
@@ -183,6 +183,11 @@ def _validate_snapshot(candidate, commit, release=False):
             'false qualification claim')
     require(metadata['consumerContract'] == expand(read_json(files['release/wsprrypi-consumer-contract.json'][1])),
             'consumer contract mismatch')
+    consumer = metadata['consumerContract']
+    require_supported_product(VERSION)
+    require(manifest['repository'] == consumer.get('providerRepository') == REPOSITORY and
+            type(consumer.get('providerRepositoryId')) is int and
+            consumer['providerRepositoryId'] == REPOSITORY_ID, 'provider repository identity mismatch')
     require(set(manifest) == set(metadata['consumerContract']['manifestKeys']), 'consumer manifest key mismatch')
     require(metadata['build'] == {'sourceDateEpoch': timestamp, 'locale': 'C', 'timezone': 'UTC', 'umask': '0022',
         'compression': 'gzip-mtime-zero-source;dpkg-gzip-level9-single-thread', 'tools': tools()}, 'build environment/provenance mismatch')
