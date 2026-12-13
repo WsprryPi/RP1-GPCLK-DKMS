@@ -1507,7 +1507,8 @@ class UpdateTests(unittest.TestCase):
                     self.assertNotEqual(current['service']['MainPID'], expected['service']['MainPID'])
 
     def test_predecessor_retry_after_station_route_removal(self):
-        for version, source in (('1.1.2', binding.V112_SOURCE), ('1.1.3', binding.V113_SOURCE)):
+        for version, source in (('1.1.2', binding.V112_SOURCE), ('1.1.3', binding.V113_SOURCE),
+                                ('1.1.4', binding.V114_SOURCE)):
             with self.subTest(version=version):
                 host = RemovalHost(activated=True, source_commit=source, product_version=version)
                 request = self.request(host)

@@ -2126,6 +2126,160 @@ def release_record() -> dict[str, object]:
         "qualificationClaim": False,
     }
 
+class NativeSuccessionTests(unittest.TestCase):
+    """Exercise the journal and receipt files, with no host package effects."""
+
+    def setUp(self):
+        root = temporary_root(self, 'rp1-native-transition-').resolve()
+        state = root/'new'
+        state.mkdir(mode=0o700)
+        record = root/'owner.json'
+        self.ticket = root/'apt-handoff.json'
+        client = 'WsprryPi/WsprryPi'
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.multiple(MOD, DEFAULT_RECORD=record, APT_HANDOFF=self.ticket,
+                                                ACTIVE_CLIENT=client))
+        stack.enter_context(mock.patch.object(MOD, 'retirement_proof', return_value=root/'proof'))
+        passive = dict(release_record(), client=client)
+        runtime = ApplyPolicyTests().runtime_update_record()['runtime']
+        runtime.update(productVersion='2.1.0', compatibilityIdentities={
+            route: 'v2.1.0-rp1-' + route for route in ('gpio4', 'gpio20')})
+        self.old = dict(passive, runtime=runtime)
+        MOD.atomic_json(record, self.old)
+        self.complete = dict(phase='complete', plan='b'*64, state=str(root/'prior'),
+                             predecessor=dict(passive, tag='v2.0.0'), successor=passive,
+                             runtimeSha256=MOD.sha256_bytes(MOD.canonical(runtime)))
+        MOD.atomic_json(self.ticket, self.complete)
+        self.plan = dict(schema=MOD.STATE_SCHEMA, providerRepository=MOD.REPOSITORY,
+                         client=client, recordSha256=MOD.record_digest(record), decision={'install': True},
+                         resolved=dict(channel='release', manifest=valid_manifest('2.2.0', 'd'*40),
+                                       commit='d'*40, tag='v2.2.0', packagePath=str(state/'archive.deb')))
+        self.state = state
+        stack.enter_context(mock.patch.object(MOD, 'validate_candidate_before_update'))
+        stack.enter_context(mock.patch('version_identity.debian_compare', side_effect=lambda a, b: (a > b) - (a < b)))
+        self.members = stack.enter_context(mock.patch.object(MOD, 'verify_release_members'))
+        self.modules = stack.enter_context(mock.patch.object(MOD, 'module_artifacts',
+                                                               return_value=passive['moduleArtifacts']))
+        self.retire = stack.enter_context(mock.patch.object(MOD, 'remove_owned_runtime_for_fresh_activation',
+                                                             side_effect=InterruptedError))
+        self.runner = mock.Mock()
+        self.runner.run.side_effect = lambda argv: mock.Mock(
+            stdout='install ok installed 2.1.0-1' if argv[0] == 'dpkg-query' else 'idle')
+
+    def call(self, command):
+        MOD.atomic_json(self.state/'plan.json', self.plan)
+        digest = MOD.sha256_bytes(MOD.canonical(self.plan))
+        args = MOD.parser().parse_args([command, '--state-dir', str(self.state), '--plan-sha256', digest])
+        return MOD.apt_handoff(args, self.runner)
+
+    def test_crash_either_side_of_replacement(self):
+        before = self.ticket.read_bytes()
+        self.assertEqual(self.call('apt-check')['handoffContract'], 'rp1-native-apt-v1')
+        self.assertEqual(self.ticket.read_bytes(), before)
+        original = MOD.atomic_json
+
+        def crash(path, value):
+            if path == self.ticket:
+                raise InterruptedError
+            original(path, value)
+
+        with mock.patch.object(MOD, 'atomic_json', side_effect=crash), self.assertRaises(InterruptedError):
+            self.call('apt-release')
+        self.retire.assert_not_called()
+        self.assertEqual(self.ticket.read_bytes(), before)
+        with self.assertRaises(InterruptedError):
+            self.call('apt-release')
+        saved = MOD.apt_ticket()
+        self.assertEqual(saved['phase'], 'releasing')
+        self.assertEqual(saved['predecessor'], self.old)
+        self.assertNotIn('successor', saved)
+        with self.assertRaisesRegex(MOD.ContractError, 'no released'):
+            self.call('apt-accept')
+        self.retire.assert_called_once()
+        with self.assertRaises(InterruptedError):
+            self.call('apt-release')
+        self.assertEqual(MOD.apt_ticket(), saved)
+        self.plan['different'] = True
+        with self.assertRaisesRegex(MOD.ContractError, 'pending'):
+            self.call('apt-release')
+        self.assertEqual(MOD.apt_ticket(), saved)
+
+    def test_unfinished_transactions_never_rotate(self):
+        for phase in ('releasing', 'retiring', 'released', 'accepting', 'activating'):
+            t = dict(self.complete, phase=phase)
+            del t['runtimeSha256']
+            if phase not in ('accepting', 'activating'):
+                del t['successor']
+            MOD.atomic_json(self.ticket, t)
+            with self.subTest(phase=phase), self.assertRaisesRegex(MOD.ContractError, 'pending'):
+                self.call('apt-release')
+            self.assertEqual(MOD.apt_ticket(), t)
+        self.runner.run.assert_not_called()
+        self.retire.assert_not_called()
+
+    def test_stale_and_unwitnessed_requests_preserve_completed_ticket(self):
+        before = self.ticket.read_bytes()
+        with self.assertRaises(MOD.ContractError):
+            self.call('apt-accept')
+        with mock.patch.dict(self.plan, recordSha256='c'*64), self.assertRaises(MOD.ContractError):
+            self.call('apt-release')
+        with mock.patch.dict(self.plan['resolved'], manifest=valid_manifest()), self.assertRaises(MOD.ContractError):
+            self.call('apt-release')
+        self.members.side_effect = MOD.ContractError('package file changed')
+        with self.assertRaisesRegex(MOD.ContractError, 'package file changed'):
+            self.call('apt-release')
+        self.members.side_effect = None
+        self.modules.return_value = []
+        with self.assertRaisesRegex(MOD.ContractError, 'modules changed'):
+            self.call('apt-release')
+        self.modules.return_value = self.old['moduleArtifacts']
+        self.runner.run.side_effect = [mock.Mock(stdout='install ok installed 2.1.0-1'), mock.Mock(stdout='busy')]
+        with self.assertRaisesRegex(MOD.ContractError, 'inhibition'):
+            self.call('apt-release')
+        self.assertEqual(self.ticket.read_bytes(), before)
+        self.retire.assert_not_called()
+
+    def test_new_native_revision_and_older_release(self):
+        before = self.ticket.read_bytes()
+        with mock.patch.dict(self.plan['resolved'], manifest=valid_manifest('2.0.0')):
+            with self.assertRaisesRegex(MOD.ContractError, 'downgrade'):
+                self.call('apt-check')
+        revision = valid_manifest()
+        revision['debianVersion'] = '2.1.0-2'
+        revision['package']['filename'] = 'rp1-gpclk-dkms_2.1.0-2_all.deb'
+        with mock.patch.dict(self.plan['resolved'], manifest=revision, tag='v2.1.0'):
+            self.assertEqual(self.call('apt-check')['handoffContract'], 'rp1-native-apt-v1')
+        self.assertEqual(self.ticket.read_bytes(), before)
+
+    def test_changed_ownership_during_station_witness(self):
+        before = self.ticket.read_bytes()
+
+        def reply(argv):
+            if argv[0] == 'dpkg-query':
+                return mock.Mock(stdout='install ok installed 2.1.0-1')
+            MOD.atomic_json(MOD.DEFAULT_RECORD, self.old)
+            return mock.Mock(stdout='idle')
+
+        self.runner.run.side_effect = reply
+        with self.assertRaisesRegex(MOD.ContractError, 'ownership changed'):
+            self.call('apt-release')
+        self.retire.assert_not_called()
+        self.assertEqual(self.ticket.read_bytes(), before)
+
+    def test_corrupt_or_foreign_completion_is_retained(self):
+        for field, value in [('runtimeSha256', 'e'*64), ('successor', {}), ('state', 'relative'),
+                             ('plan', 'bad'), ('predecessor', dict(self.old, client='foreign')),
+                             ('unknown', True)]:
+            with self.subTest(field=field):
+                MOD.atomic_json(self.ticket, dict(self.complete, **{field: value}))
+                before = self.ticket.read_bytes()
+                with self.assertRaises(MOD.ContractError):
+                    self.call('apt-release')
+                self.assertEqual(self.ticket.read_bytes(), before)
+        self.retire.assert_not_called()
+
+
 class PassiveReleasePreparationTests(RunnerFixtures, unittest.TestCase):
     """Actual passive predecessor inventory, with only native commands faked."""
     def setUp(self):

@@ -1415,6 +1415,21 @@ def release_runtime_inventory(inventory: Mapping[str, Any], root: pathlib.Path,
     return result
 
 
+def verify_release_members(root: pathlib.Path, manifest: Mapping[str, Any]) -> None:
+    for member in manifest["packageInventory"]:
+        installed = installed_member(root, member["path"], member["type"])
+        kind = member["type"]
+        if kind == "file":
+            require(sha256_file(installed) == member["sha256"], f"installed package file hash differs: /{member['path']}")
+        elif kind == "directory":
+            pass
+        else:
+            require(sha256_bytes(os.readlink(installed).encode()) == member["sha256"], f"installed package symlink differs: /{member['path']}")
+        if kind != "symlink":
+            actual_mode = f"0{stat.S_IMODE(installed.stat().st_mode):03o}"
+            require(actual_mode == member["mode"], f"installed package member mode differs: /{member['path']}")
+
+
 def verify_installed_release(
     root: pathlib.Path,
     manifest: Mapping[str, Any],
@@ -1453,18 +1468,7 @@ def verify_installed_release(
         if member["path"].endswith(("/rp1-gpclk-gpio4.dtbo", "/rp1-gpclk-gpio20.dtbo"))
     }
     require(set(inventory["installedOverlays"]) == expected_overlays, "installed overlay inventory contains missing or foreign state")
-    for member in manifest["packageInventory"]:
-        installed = installed_member(root, member["path"], member["type"])
-        kind = member["type"]
-        if kind == "file":
-            require(sha256_file(installed) == member["sha256"], f"installed package file hash differs: /{member['path']}")
-        elif kind == "directory":
-            pass
-        else:
-            require(sha256_bytes(os.readlink(installed).encode()) == member["sha256"], f"installed package symlink differs: /{member['path']}")
-        if kind != "symlink":
-            actual_mode = f"0{stat.S_IMODE(installed.stat().st_mode):03o}"
-            require(actual_mode == member["mode"], f"installed package member mode differs: /{member['path']}")
+    verify_release_members(root, manifest)
     artifacts = module_artifacts(root)
     validate_recorded_module_artifacts(artifacts)
     for name in (MODULE_NAME, CONTROLLER_MODULE_NAME):
@@ -3327,11 +3331,32 @@ APT_HANDOFF = DEFAULT_RECORD.with_name('apt-handoff.json')
 def apt_ticket():
     if not APT_HANDOFF.exists() and not APT_HANDOFF.is_symlink():
         return None
-    record_file_identity(APT_HANDOFF)
+    require(record_file_identity(APT_HANDOFF).st_nlink == 1, 'linked native package journal')
     ticket = strict_json(APT_HANDOFF.read_bytes())
-    require(ticket['phase'] in ('releasing', 'retiring', 'released', 'accepting', 'activating', 'complete'),
+    require(isinstance(ticket, dict) and ticket.get('phase') in ('releasing', 'retiring', 'released', 'accepting', 'activating', 'complete'),
             'invalid native package handoff journal')
+    fields = {'phase', 'plan', 'state', 'predecessor'}
+    if ticket['phase'] in ('accepting', 'activating', 'complete'):
+        fields.add('successor')
+    if ticket['phase'] == 'complete':
+        fields.add('runtimeSha256')
+    require_exact_keys(ticket, fields, 'native package handoff')
+    require(isinstance(ticket['plan'], str) and SHA256.fullmatch(ticket['plan'])
+            and isinstance(ticket['state'], str) and pathlib.Path(ticket['state']).is_absolute()
+            and isinstance(ticket['predecessor'], dict)
+            and ticket['predecessor'].get('client') == 'WsprryPi/WsprryPi'
+            and ticket['predecessor'].get('channel') == 'release',
+            'invalid native package handoff identity')
     return ticket
+
+
+def verify_completed_ticket(ticket, current):
+    # The previous plan directory may have been retired by its owner. Bind
+    # succession to the durable receipt and never reopen a journal-supplied path.
+    require(current and 'runtime' in current
+            and {k: v for k, v in current.items() if k != 'runtime'} == ticket['successor']
+            and sha256_bytes(canonical(current['runtime'])) == ticket['runtimeSha256'],
+            'completed native handoff differs from installed ownership')
 
 
 def apt_handoff(args, runner):
@@ -3349,23 +3374,52 @@ def apt_handoff(args, runner):
     manifest = candidate['manifest']
     ticket = apt_ticket()
     old, identity, reason = load_ownership_record(DEFAULT_RECORD)
-    if ticket is None:
-        require(old and old['client'] == ACTIVE_CLIENT and old['channel'] == 'release'
-                and record_digest(DEFAULT_RECORD) == plan['recordSha256'], 'unqualified package predecessor')
+    completed = ticket is not None and ticket['phase'] == 'complete'
+    if completed:
+        verify_completed_ticket(ticket, old)
+    rollover = completed and ticket['plan'] != digest
+    if ticket is None or rollover:
+        require(old and old.get('client') == ACTIVE_CLIENT and old['channel'] == 'release'
+                and record_digest(DEFAULT_RECORD) == plan.get('recordSha256'), 'unqualified package predecessor')
         for pending in (removal_pending_path(DEFAULT_RECORD), retirement_proof(DEFAULT_RECORD, pathlib.Path('/'))):
             require(not pending.exists() and not pending.is_symlink(), 'pending provider retirement blocks package handoff')
         classify_transition(old, candidate)
+        if rollover:
+            from version_identity import debian_compare
+            # A packaging revision can advance without a new module version.
+            manifest_old = validate_manifest(old['manifest'], tag=old['tag'], tag_commit=old['sourceCommit'])
+            require(args.command != 'apt-accept'
+                    and debian_compare(manifest['debianVersion'], manifest_old['debianVersion']) > 0,
+                    'completed handoff requires a new release upgrade')
+            status = runner.run(['dpkg-query', '-W', '-f=${Status} ${Version}', PACKAGE_NAME]).stdout
+            require(status == 'install ok installed ' + manifest_old['debianVersion'],
+                    'completed provider package changed')
+            verify_release_members(pathlib.Path('/'), manifest_old)
+            modules = module_artifacts(pathlib.Path('/'))
+            require(all(item in modules for item in validate_recorded_module_artifacts(old['moduleArtifacts'])),
+                    'completed provider modules changed')
     else:
         require(ticket['plan'] == digest and ticket['state'] == str(state), 'another native plan is pending')
     if args.command == 'apt-check':
         return {'planSha256': digest, 'handoffContract': 'rp1-native-apt-v1'}
+    if args.command == 'apt-accept':
+        require(ticket and ticket['phase'] in ('released', 'accepting', 'activating', 'complete'),
+                'no released package handoff to accept')
     witness = runner.run(['/usr/bin/python3', '-EsB', '/usr/local/lib/wsprrypi/runtime_reconcile.py',
                           'package-applied' if args.command == 'apt-accept' else 'package-idle', digest])
     require(witness.stdout.strip() == 'idle', 'station did not confirm persistent inhibition')
-    if ticket is None:
+    if ticket is None or rollover:
         require(args.command == 'apt-release', 'no released package handoff to accept')
-        ticket = {'plan': digest, 'state': str(state), 'predecessor': old, 'phase': 'releasing'}
-        atomic_json_new(APT_HANDOFF, ticket)
+        next_ticket = {'plan': digest, 'state': str(state), 'predecessor': old, 'phase': 'releasing'}
+        if rollover:
+            # dispatch holds lifecycle_lock across the witness and replacement.
+            require(apt_ticket() == ticket, 'completed handoff changed before release')
+            require_unchanged_ownership(DEFAULT_RECORD, old, identity, 'native handoff succession')
+            require(record_digest(DEFAULT_RECORD) == plan['recordSha256'], 'reviewed predecessor changed')
+            atomic_json(APT_HANDOFF, next_ticket)
+        else:
+            atomic_json_new(APT_HANDOFF, next_ticket)
+        ticket = next_ticket
 
     def advance(phase):
         ticket['phase'] = phase
