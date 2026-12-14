@@ -20,6 +20,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path[:0] = ['/source/scripts', '/source/tests']
+from check_runtime_activation import captured
 import package_lifecycle_linux as lifecycle
 import provider_lifecycle as provider
 import runtime_provider
@@ -81,7 +82,10 @@ def main():
         # application/service boundary. Only the listed service operations work.
         companion = Path('/usr/local/lib/wsprrypi/route_application.py')
         companion.parent.mkdir(parents=True, exist_ok=True)
-        companion.write_text('import json\nprint(json.dumps({"contract":"wsprrypi-route-application-v1","backend":"rp1-gpclk","route":"gpio4","transmit":False,"config":"/usr/local/etc/wsprrypi.ini"}))\n')
+        # Match the prior-boot activation fixture and the companion observation.
+        capture = captured(active=False, masked=False)
+        assert capture['companion']['transmit'] is False
+        companion.write_text(f"print({json.dumps(capture['companion'])!r})\n")
         companion.chmod(0o755)
         systemctl = Path('/usr/bin/systemctl')
         systemctl.write_text('''#!/usr/bin/python3
@@ -107,9 +111,6 @@ raise SystemExit(99)
             '/lib/modules/'+old_kernel+'/updates/dkms', str(bundle),
             '--application-companion', str(companion), '--kernel', old_kernel], check=True)
         binding = runtime_binding.validate_for_removal(json.loads((bundle/'binding.json').read_text()))
-        capture = {'version':1,'wasActive':False,'administratorMasked':False,
-            'service':{'LoadState':'loaded','ActiveState':'inactive','UnitFileState':'enabled','MainPID':'0'},
-            'companion':{'contract':'wsprrypi-route-application-v1','backend':'rp1-gpclk','route':'gpio4','transmit':False,'config':'/usr/local/etc/wsprrypi.ini'}}
         values = {path:(bundle/(deployment.admin.digest(path.encode())+'.bin')).read_bytes()
                   for path in deployment.INVENTORY}
         values[deployment.BINDING] = (bundle/'binding.json').read_bytes()
