@@ -111,12 +111,14 @@ def build(directory, application_companion, kernel=None):
     from build_runtime_controller import generate
     generate(ROOT / "build/runtime-controller")
     companion = Path(application_companion)
+    from runtime_layout import PACKAGE_COMPANION
+    destination = PACKAGE_COMPANION if str(companion) == PACKAGE_COMPANION else APPLICATION
     companion = companion_bytes(companion)
     values = {'schemaVersion': 1, 'contract': CONTRACT,
               'productVersion': PRODUCT_VERSION,
               'compatibilityIdentities': COMPATIBILITY,
               'sourceCommit': source_commit(), 'kernel': kernel, 'files': {}, 'modules': {},
-              'externalFiles': {APPLICATION: hashlib.sha256(companion).hexdigest()},
+              'externalFiles': {destination: hashlib.sha256(companion).hexdigest()},
               'uapiSha256': {}}
     payloads = {}
     for module, field in (('rp1_route_controller', 'controllerNoteSha256'),

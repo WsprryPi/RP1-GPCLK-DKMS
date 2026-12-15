@@ -510,7 +510,7 @@ classifies the aggregate state as `absent`, `deployment_required`,
 `conflict`. Readiness binds the exact source commit,
 product and route compatibility identities, kernel, both modules and build notes,
 both UAPIs, both runtime overlays, runtime tools and schema, systemd units and
-drop-in, WsprryPi application companion, deployment binding, journals, endpoints,
+drop-in, the single [application companion](runtime-application-restoration.md#companion-identity) supplied by the station owner, deployment binding, journals, endpoints,
 socket, selected route, application restoration, and passive output state.
 `exact_ready` is unavailable unless the active route is singular and aligned,
 the application restoration is terminal and safe, both endpoints and the socket

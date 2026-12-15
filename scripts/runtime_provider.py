@@ -328,9 +328,9 @@ class Host:
         return activation.Linux()
 
     def verify_update_companion(self, sha256):
-        admin.safe_directory(application.HELPER.parent)
-        self.update_system().trusted_file(application.HELPER, 0o755)
-        if admin.digest(admin.read_regular(application.HELPER, 4*1024*1024)) != sha256:
+        path = application.installed_companion()
+        self.update_system().trusted_file(path, 0o755)
+        if admin.digest(admin.read_regular(path, 4*1024*1024)) != sha256:
             raise ValueError('update application companion identity changed')
 
     def running_kernel(self):
@@ -498,7 +498,7 @@ def update_application(host, request, binding, retained, pending, saved, action)
     if not finishing:
         deployment.validate_update_inverse(retained, binding)
         inverse = deployment.plan_hash(retained)
-        companion = binding['value']['externalFiles'][runtime_binding.APPLICATION]
+        (companion,) = binding['value']['externalFiles'].values()
         if saved is not None and (saved['deploymentSha256'] != inverse or saved['companionSha256'] != companion):
             raise ValueError('application update checkpoint differs from deployment')
     elif saved is None:
