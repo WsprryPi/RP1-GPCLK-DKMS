@@ -9,7 +9,7 @@ from runtime_layout import INVENTORY, MODULES
 
 CONTRACT = 'rp1-gpclk-runtime-binding-v1'
 from version_identity import VERSION as PRODUCT_VERSION, COMPATIBILITY
-APPLICATION = '/usr/local/lib/wsprrypi/route_application.py'
+from runtime_layout import SCRIPT_COMPANION as APPLICATION, PACKAGE_COMPANION
 EXTERNAL_PATHS = {APPLICATION}
 
 
@@ -33,7 +33,7 @@ def validate(binding, *, product_version=PRODUCT_VERSION):
             not re.fullmatch('[0-9a-f]{40}', binding['sourceCommit']) or
             not isinstance(binding.get('files'), dict) or set(binding['files']) != set(INVENTORY) or
             not isinstance(binding.get('modules'), dict) or set(binding['modules']) != set(MODULES) or
-            not isinstance(binding.get('externalFiles'), dict) or set(binding['externalFiles']) != EXTERNAL_PATHS or
+            not isinstance(binding.get('externalFiles'), dict) or set(binding['externalFiles']) not in (EXTERNAL_PATHS, {PACKAGE_COMPANION}) or
             not isinstance(binding.get('uapiSha256'), dict) or
             set(binding['uapiSha256']) != {'consumer', 'controller'}):
         raise ValueError('runtime binding schema/identity mismatch')

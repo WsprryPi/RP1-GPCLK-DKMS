@@ -889,6 +889,53 @@ class Tests(unittest.TestCase):
                 str(first)], check=True)
         self.assertEqual(checkout_bytes(), before)
 
+    def test_station_witness_follows_owner(self):
+        import runtime_layout as layout
+        companion = Path(layout.PACKAGE_COMPANION)
+        witness = companion.with_name('runtime_reconcile.py')
+        def info(item):
+            mode = stat.S_IFREG if item == witness else stat.S_IFDIR
+            return SimpleNamespace(st_mode=mode | 0o755,st_uid=0,st_size=3)
+        answers = ['wsprrypi-core: '+str(witness),'installed',
+                   hashlib.md5(b'abc').hexdigest()+'  '+str(witness)[1:]]
+        with patch('os.path.lexists',side_effect=lambda p: Path(p)==companion), patch.object(
+                Path,'lstat',info), patch.object(Path,'read_bytes',return_value=b'abc'), patch(
+                'subprocess.check_output', side_effect=answers):
+            self.assertEqual(layout.installed_companion(witness=True), witness)
+
+    def test_single_companion_binding(self):
+        for paths in ((binding.PACKAGE_COMPANION,), (binding.APPLICATION,),
+                      (binding.PACKAGE_COMPANION, binding.APPLICATION), (), ('/tmp/route_application.py',)):
+            value = exact_binding()
+            value['externalFiles'] = {p: 'b'*64 for p in paths}
+            del value['artifactSetSha256']
+            value['artifactSetSha256'] = binding.canonical_digest(value)
+            if paths in ((binding.PACKAGE_COMPANION,), (binding.APPLICATION,)):
+                self.assertEqual(binding.validate(value), value)
+            else:
+                with self.assertRaises(ValueError):
+                    binding.validate(value)
+
+    def test_installed_companion_ownership(self):
+        import runtime_layout as layout
+        with patch('os.path.lexists',return_value=True), self.assertRaises(ValueError):
+            layout.installed_companion()
+        with patch('os.path.lexists',return_value=False), self.assertRaises(ValueError):
+            layout.installed_companion()
+        path = Path(layout.PACKAGE_COMPANION)
+        def info(item):
+            mode = stat.S_IFREG if item == path else stat.S_IFDIR
+            return SimpleNamespace(st_mode=mode | 0o755,st_uid=0,st_size=3)
+        with patch('os.path.lexists',side_effect=lambda p: Path(p)==path), patch.object(
+                Path,'lstat',info), patch.object(Path,'read_bytes',return_value=b'abc'):
+            owner = 'wsprrypi-core: '+str(path)
+            sums = hashlib.md5(b'abc').hexdigest()+'  '+str(path)[1:]
+            with patch('subprocess.check_output',side_effect=[owner,'installed',sums]):
+                self.assertEqual(layout.installed_companion(),path)
+            for answers in (['other'],[owner,'unpacked'],[owner,'installed',''],[owner,'installed',sums+'x']):
+                with patch('subprocess.check_output',side_effect=answers), self.assertRaises(ValueError):
+                    layout.installed_companion()
+
     def test_binding_deploys_manager_units_and_only_externalizes_application(self):
         self.assertEqual(binding.EXTERNAL_PATHS, {binding.APPLICATION})
         self.assertEqual(INVENTORY[

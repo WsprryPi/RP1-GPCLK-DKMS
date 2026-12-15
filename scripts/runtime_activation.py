@@ -227,7 +227,7 @@ class Linux:
         if value['kernel'] != os.uname().release and not previous_kernel:
             raise ValueError('activation binding kernel differs from running kernel')
         for path, expected in {**value['files'], **value['externalFiles']}.items():
-            mode = 0o755 if path == runtime_binding.APPLICATION else 0o644
+            mode = 0o755 if path in value['externalFiles'] else 0o644
             self.trusted_file(Path(path), mode)
             limit = 32 * 1024 * 1024 if path.endswith('.ko') else 4 * 1024 * 1024
             if admin.digest(admin.read_regular(path, limit)) != expected:

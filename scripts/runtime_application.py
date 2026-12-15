@@ -18,7 +18,7 @@ import uuid
 import runtime_controller_admin as admin
 import runtime_output as output
 
-HELPER = Path('/usr/local/lib/wsprrypi/route_application.py')
+from runtime_layout import installed_companion
 DROPIN = '90-rp1-route-inhibit.conf'
 IDLE_DROPIN = '91-rp1-route-idle.conf'
 INHIBIT = b'# Owned by rp1-gpclk runtime administration\n[Unit]\nConditionPathExists=/dev/null/rp1-route-inhibited\n'
@@ -242,9 +242,17 @@ def service():
 
 
 def helper(*args):
-    admin.safe_directory(HELPER.parent)
-    admin.read_regular(HELPER)
-    value = admin.strict_json(admin.run(('/usr/bin/python3', str(HELPER), *args)))
+    path = installed_companion()
+    data = admin.read_regular(path, 4*1024*1024)
+    try:
+        raw = admin.read_regular(admin.BINDING)
+    except FileNotFoundError:
+        pass  # Neutral capture before deployment or after verified retirement.
+    else:
+        binding = admin.validate_binding(admin.strict_json(raw))
+        if binding['externalFiles'] != {str(path): admin.digest(data)}:
+            raise ValueError('bound application companion changed')
+    value = admin.strict_json(admin.run(('/usr/bin/python3', str(path), *args)))
     if not isinstance(value, dict) or value.get('contract') != 'wsprrypi-route-application-v1':
         raise ValueError('application companion contract mismatch')
     return value

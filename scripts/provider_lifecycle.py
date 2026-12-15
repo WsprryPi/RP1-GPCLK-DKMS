@@ -68,7 +68,7 @@ RUNTIME_BINDING_CONTRACT = "rp1-gpclk-runtime-binding-v1"
 RUNTIME_ROUTE_CONTRACT = "rp1-gpclk-route-manager-runtime"
 RUNTIME_PROVIDER = pathlib.Path("/usr/lib/rp1-gpclk-dkms/runtime_provider.py")
 RUNTIME_ROUTE_CLIENT = pathlib.Path("/usr/lib/rp1-gpclk-dkms/runtime_route_client.py")
-RUNTIME_COMPANION = pathlib.Path("/usr/local/lib/wsprrypi/route_application.py")
+
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SEMVER = re.compile(r"v?" + PRODUCT_SEMVER.pattern)
@@ -2544,7 +2544,7 @@ def resume_removed_provider_migration(record_path: pathlib.Path, resolved: Mappi
 def validate_runtime_bundle(
     bundle: pathlib.Path,
     resolved: Mapping[str, Any],
-    companion: pathlib.Path = RUNTIME_COMPANION,
+    companion: pathlib.Path | None = None,
     module_root: pathlib.Path = pathlib.Path("/"),
 ) -> dict[str, Any]:
     require(bundle.is_absolute() and bundle.is_dir() and not bundle.is_symlink(), "runtime bundle directory is missing or substituted")
@@ -2630,6 +2630,9 @@ def validate_runtime_bundle(
                                       "buildNoteSha256")),
                 f"runtime bundle {name} identity differs")
     external = binding["externalFiles"]
+    if companion is None:
+        from runtime_layout import installed_companion
+        companion = installed_companion()
     expected_external = {str(companion)}
     require(isinstance(external, dict) and set(external) == expected_external, "runtime bundle external prerequisite inventory differs")
     require(companion.is_file() and not companion.is_symlink(), "installed WsprryPi route companion is missing or substituted")
@@ -2705,6 +2708,7 @@ def build_runtime_bundle(
     require(isinstance(checkout, dict), "resolved runtime source checkout is missing")
     source = revalidate_checkout(checkout, runner)
     runtime_source_interface(source, runner)
+    from runtime_layout import installed_companion
     bundle = state_dir / "runtime-bundle"
     require(not bundle.exists() and not bundle.is_symlink(), "runtime bundle destination already exists")
     module_directory = pathlib.Path(f"/lib/modules/{platform.release()}/updates/dkms")
@@ -2713,7 +2717,7 @@ def build_runtime_bundle(
     runner.run(
         ["python3", str(source / "scripts/build_runtime_bundle.py"),
          str(module_directory), str(bundle),
-         "--application-companion", str(RUNTIME_COMPANION)],
+         "--application-companion", str(installed_companion())],
         cwd=source,
         passthrough=True,
     )
@@ -3456,7 +3460,8 @@ def apt_handoff(args, runner):
     if args.command == 'apt-accept':
         require(ticket and ticket['phase'] in ('released', 'accepting', 'activating', 'complete'),
                 'no released package handoff to accept')
-    witness = runner.run(['/usr/bin/python3', '-EsB', '/usr/local/lib/wsprrypi/runtime_reconcile.py',
+    from runtime_layout import installed_companion
+    witness = runner.run(['/usr/bin/python3', '-EsB', str(installed_companion(witness=True)),
                           'package-applied' if args.command == 'apt-accept' else 'package-idle', digest])
     require(witness.stdout.strip() == 'idle', 'station did not confirm persistent inhibition')
     if ticket is None or rollover:

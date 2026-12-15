@@ -10,11 +10,14 @@ An explicit `remove` operation composes exact route recovery with neutral
 application restoration. It is distinct from `recover`, whose fail-closed
 contract continues to end route-neutral with application inhibition retained.
 
+## Companion identity
+
+Each binding names exactly one WsprryPi companion and its SHA-256. Script installations supply `/usr/local/lib/wsprrypi/route_application.py`. Packaged stations supply `/usr/lib/wsprrypi/route_application.py` from the configured `wsprrypi-core` package. Check the exact owner and package checksum in addition to the binding. Refuse mixed installations, substituted files, and binding mismatches. The package handoff witness `runtime_reconcile.py` must come from the same directory and pass the corresponding ownership checks. RP1 never installs the application helper or searches PATH.
+
 ## Ownership and sequence
 
 DKMS owns overlay/consumer lifecycle, its transaction journals, and temporary
-service inhibition. WsprryPi supplies the installed companion
-`/usr/local/lib/wsprrypi/route_application.py`, configuration semantics, idle
+service inhibition. WsprryPi supplies the installed companion, configuration semantics, idle
 startup handling, and application readiness acknowledgement. The kernel UAPI,
 compatibility checks, and release/qualification status are unchanged.
 

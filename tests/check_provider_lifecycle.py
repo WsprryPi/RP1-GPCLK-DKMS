@@ -2183,6 +2183,9 @@ class NativeSuccessionTests(unittest.TestCase):
         state.mkdir(mode=0o700)
         record = root/'owner.json'
         self.ticket = root/'apt-handoff.json'
+        witness = mock.patch('runtime_layout.installed_companion', return_value=root/'runtime_reconcile.py')
+        witness.start()
+        self.addCleanup(witness.stop)
         client = 'WsprryPi/WsprryPi'
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
