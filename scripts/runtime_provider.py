@@ -432,7 +432,8 @@ class UpdatePreparationHost(Host):
         system.binding_validator = runtime_binding.validate_for_update
         return system
 
-    binding_validator = staticmethod(runtime_binding.validate_for_removal)
+    def binding_validator(self, value):
+        return self.files.binding_validator(value)
 
     def __init__(self):
         self.files = deployment.RemovalFiles()
@@ -555,7 +556,7 @@ def update_plan(host, request):
                 raise ValueError('runtime absence is unproven')
         else:
             deployment.journal_bytes(retained)
-            old = runtime_binding.validate_for_removal(admin.strict_json(deployment.decode(
+            old = host.files.binding_validator(admin.strict_json(deployment.decode(
                 retained['files'][deployment.BINDING]['after'])))
             raw = deployment.decode(retained['files'][deployment.BINDING]['after'])
             if binding.get('status') != 'absent' and (binding.get('status') != 'valid' or
@@ -571,8 +572,7 @@ def update_plan(host, request):
             action, detail = 'remove-deployment', host.deployment_removal_plan()
     if binding.get('status') == 'valid':
         value = binding['value']
-        if value.get('productVersion') != runtime_binding.PRODUCT_VERSION:
-            raise ValueError('unsupported predecessor runtime identity')
+        runtime_binding.validate_for_update(value)
         if (value['sourceCommit'] != request['sourceCommit'] or
                 (request['bindingSha256'] is not None and
                  binding['sha256'] != request['bindingSha256']) or

@@ -3088,6 +3088,7 @@ def classify_transition(previous, resolved):
     if previous is None:
         return 'install'
     outgoing = previous.get('productVersion') if previous.get('channel') == 'development' else previous['manifest']['productVersion']
+    require_product(outgoing)
     try:
         order = compare_versions(incoming, outgoing)
     except ValueError as error:

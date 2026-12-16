@@ -17,7 +17,7 @@ import tempfile
 from version_identity import DEBIAN
 import package_preflight
 import runtime_controller_admin as admin
-from runtime_binding import validate as validate_binding, validate_for_removal
+from runtime_binding import validate as validate_binding, validate_for_removal, PREDECESSORS
 from runtime_layout import INVENTORY
 
 MAX_FILE_BYTES = 32*1024*1024
@@ -430,15 +430,25 @@ class Files:
 
 class RemovalFiles(Files):
     """Authenticate the installed predecessor package without adopting its runtime."""
-    binding_validator = staticmethod(validate_for_removal)
+    def binding_validator(self, binding):
+        value = validate_for_removal(binding)
+        root = Path('/')
+        if package_preflight.present(root/'var/lib/dpkg/info/rp1-gpclk-dkms.list'):
+            self.package_version(root, expected=value['productVersion'])
+        return value
 
-    def package_version(self, root):
+    def package_version(self, root, *, expected=None):
         receipt = admin.strict_json(package_preflight.regular(root/package_preflight.RECEIPT))
         from version_identity import VERSION, REPOSITORY, LIFECYCLE
+        supported = {version: debian for version, (_, debian) in PREDECESSORS.items()}
+        supported[VERSION] = DEBIAN
         fields = {'repository', 'lifecycle', 'productVersion', 'debianVersion', 'payload', 'uapi', 'scripts'}
         if (not isinstance(receipt, dict) or set(receipt) != fields or
                 receipt['repository'] != REPOSITORY or receipt['lifecycle'] != LIFECYCLE or
-                (receipt['productVersion'], receipt['debianVersion']) != (VERSION, DEBIAN)):
+                not isinstance(receipt['productVersion'], str) or
+                receipt['productVersion'] not in supported or
+                (expected is not None and receipt['productVersion'] != expected) or
+                receipt['debianVersion'] != supported[receipt['productVersion']]):
             raise ValueError('unsupported passive predecessor package')
         return receipt['debianVersion']
 

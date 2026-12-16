@@ -76,11 +76,26 @@ def validate(binding, *, product_version=PRODUCT_VERSION):
     return binding
 
 
+# Retirement only. Each entry requires the active-runtime release test.
+# A package receipt has no Git identity, so check its exact Debian revision
+# separately and authenticate the source against the runtime binding.
+PREDECESSORS = {
+    '2.0.0': ('8a724016587a3ecccf038ee26067c01c15c8473f', '2.0.0-1'),
+    '2.0.1': ('1f2aeb641279888ab06733db0eb8b017d10ebc14', '2.0.1-1'),
+}
+
+
 def validate_for_update(binding):
-    """An earlier installation authority must recover its own binding."""
-    if not isinstance(binding, dict) or binding.get('productVersion') != PRODUCT_VERSION:
-        raise ValueError('unsupported predecessor runtime identity; use the owning provider for recovery')
-    return validate(binding)
+    if isinstance(binding, dict):
+        version = binding.get('productVersion')
+        if version == PRODUCT_VERSION:
+            return validate(binding)
+        if isinstance(version, str) and version in PREDECESSORS and binding.get('sourceCommit') == PREDECESSORS[version][0]:
+            value = validate(binding, product_version=version)
+            if version == '2.0.0' and set(value['externalFiles']) != EXTERNAL_PATHS:
+                raise ValueError('unsupported predecessor application layout')
+            return value
+    raise ValueError('unsupported predecessor runtime identity; use the owning provider for recovery')
 
 
 def validate_for_removal(binding):

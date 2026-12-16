@@ -122,19 +122,84 @@ class ContractTests(unittest.TestCase):
                     self.assertIn("update-execute", runner.calls)
                     self.assertTrue(set(runner.calls) <= {"capabilities", "update-plan", "update-execute"})
 
+    def test_active_release_2_0_0(self):
+        self.check_predecessor('2.0.0', '8a724016587a3ecccf038ee26067c01c15c8473f')
+
+    def test_active_release_2_0_1(self):
+        self.check_predecessor('2.0.1', '1f2aeb641279888ab06733db0eb8b017d10ebc14')
+
+    def check_predecessor(self, version, commit):
+        from version_identity import REPOSITORY, LIFECYCLE, VERSION, DEBIAN
+        def release(product_version, debian):
+            return dict(channel='release', manifest=dict(productVersion=product_version, debianVersion=debian))
+
+        candidate = release(VERSION, DEBIAN)
+        with self.assertRaisesRegex(installer.ContractError, 'historical provider'):
+            installer.classify_transition(release('1.1.5', '1.1.5-1'), candidate)
+        if sys.platform == 'linux':
+            self.assertEqual(installer.classify_transition(release(version, version+'-1'), candidate), 'upgrade')
+        receipt = dict(repository=REPOSITORY, lifecycle=LIFECYCLE, productVersion=version,
+                       debianVersion=version+'-1', payload={}, uapi={}, scripts={})
+        files = provider.deployment.RemovalFiles()
+        with mock.patch.object(provider.deployment.package_preflight, 'regular',
+                               side_effect=lambda path: json.dumps(receipt).encode()):
+            self.assertEqual(files.package_version(Path('/fixture')), version+'-1')
+            production = provider.UpdatePreparationHost()
+            sample = provider_fixture.RemovalHost(activated=True, source_commit=commit,
+                                                  product_version=version).value
+            with mock.patch.object(provider.deployment.package_preflight, 'present', return_value=True):
+                self.assertEqual(production.binding_validator(sample), sample)
+                other = '2.0.1' if version == '2.0.0' else '2.0.0'
+                receipt.update(productVersion=other, debianVersion=other+'-1')
+                with self.assertRaises(ValueError):
+                    production.binding_validator(sample)
+            for product_version, debian in ((version, version+'-2'), ('1.1.5', '1.1.5-1'), ([], None)):
+                receipt.update(productVersion=product_version, debianVersion=debian)
+                with self.assertRaises(ValueError):
+                    files.package_version(Path('/fixture'))
+        for interrupted in (False, True):
+            host = provider_fixture.RemovalHost(activated=True, source_commit=commit,
+                                                product_version=version)
+            self.assertTrue(host.system.controller)
+            self.assertTrue(host.system.application_active)
+            binding = provider.runtime_binding
+            with self.assertRaises(ValueError):
+                binding.validate(host.value)
+            packaged = dict(host.value, externalFiles={binding.PACKAGE_COMPANION: 'd'*64})
+            packaged.pop('artifactSetSha256')
+            packaged['artifactSetSha256'] = binding.canonical_digest(packaged)
+            if version == '2.0.0':
+                with self.assertRaisesRegex(ValueError, 'layout'):
+                    binding.validate_for_update(packaged)
+            else:
+                self.assertEqual(binding.validate_for_update(packaged), packaged)
+            for changes in (dict(sourceCommit='f'*40), dict(externalFiles=42)):
+                invalid = dict(host.value, **changes)
+                invalid.pop('artifactSetSha256')
+                invalid['artifactSetSha256'] = binding.canonical_digest(invalid)
+                with self.assertRaises(ValueError):
+                    binding.validate_for_update(invalid)
+            self.check_release(host, interrupted)
+
     def test_interrupted_managed_release_retries_from_neutral_restored(self):
-        host = provider_fixture.RemovalHost(activated=True, source_commit='a'*40)
+        self.check_release(provider_fixture.RemovalHost(activated=True, source_commit='a'*40), True)
+
+    def check_release(self, host, interrupted):
         receipt = provider.installation_status(host)['receipt']
         record = {'schema': installer.RECORD_SCHEMA, 'channel': 'release',
                   'sourceCommit': receipt['sourceCommit'], 'manifest': {'productVersion': receipt['productVersion']},
                   'runtime': receipt}
-        host.fixture.Tests().recovered_route(host.system, removal=True)
-        application = host.system.records['application.json']
-        application['previousIdle'] = '00000000-0000-0000-0000-000000000099'
-        captured = host.system.records['manager.json']['response']['state']['application']
-        captured['previousIdle'] = application['previousIdle']
-        host.system.idle = provider.application.idle_bytes(dict(application, token=application['previousIdle']))
-        host.files.crash = host.files.count + 1
+        if interrupted:
+            host.fixture.Tests().recovered_route(host.system, removal=True)
+            application = host.system.records['application.json']
+            application['previousIdle'] = '00000000-0000-0000-0000-000000000099'
+            captured = host.system.records['manager.json']['response']['state']['application']
+            captured['previousIdle'] = application['previousIdle']
+            host.system.idle = provider.application.idle_bytes(dict(application, token=application['previousIdle']))
+            host.files.crash = host.files.count + 1
+        else:
+            host.select_route(4)
+            self.assertTrue(host.system.consumer)
         with mock.patch.object(installer, 'require_unchanged_ownership'), \
              mock.patch.object(installer, 'replace_owned_record') as replaced, \
              mock.patch.object(installer, 'remove_empty_runtime_dropin'), \
@@ -142,13 +207,16 @@ class ContractTests(unittest.TestCase):
             args = (Path('/fixture/record.json'), record, object())
             def release():
                 installer.retire_bound_runtime(*args, PublicRunner(host), PROVIDER/'scripts/runtime_provider.py')
-            with self.assertRaisesRegex(ValueError, 'crash after durable write'):
-                release()
-            replaced.assert_not_called()
+            if interrupted:
+                with self.assertRaisesRegex(ValueError, 'crash after durable write'):
+                    release()
+                replaced.assert_not_called()
             release()
             replaced.assert_called_once_with(*args, {k: v for k, v in record.items() if k != 'runtime'})
             self.assertTrue(host.update_absent())
             self.assertFalse(host.system.consumer)
+            self.assertTrue(host.system.application_active)
+            self.assertFalse(host.system.app['companion']['transmit'])
 
     def test_normal_upgrade_uses_incoming_adapter_for_previous_kernel(self):
         fixture = provider_fixture.UpdateTests()
@@ -202,4 +270,12 @@ class ContractTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ['--active-release-gate']:
+        suite = unittest.TestSuite(ContractTests(name) for name in
+                                   ('test_active_release_2_0_0', 'test_active_release_2_0_1'))
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if result.testsRun != 2 or not result.wasSuccessful() or result.skipped:
+            sys.exit(1)
+        print('active-runtime upgrades: 2.0.0 2.0.1 PASS')
+        sys.exit(0)
     __import__("nonempty_unittest").main()
