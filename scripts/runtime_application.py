@@ -6,6 +6,8 @@ The workflow lock excludes competing mutations while the controller lock is
 released for application startup queries. No output authorization is granted.
 """
 import contextlib
+import contextvars
+import runtime_binding
 import fcntl
 import json
 import os
@@ -241,6 +243,19 @@ def service():
     return result
 
 
+_update_inspection = contextvars.ContextVar('update_inspection', default=False)
+
+
+@contextlib.contextmanager
+def update_inspection():
+    """Allow inspection of authenticated outgoing companions only during retirement."""
+    token = _update_inspection.set(True)
+    try:
+        yield
+    finally:
+        _update_inspection.reset(token)
+
+
 def helper(*args):
     path = installed_companion()
     data = admin.read_regular(path, 4*1024*1024)
@@ -249,7 +264,10 @@ def helper(*args):
     except FileNotFoundError:
         pass  # Neutral capture before deployment or after verified retirement.
     else:
-        binding = admin.validate_binding(admin.strict_json(raw))
+        validate = (runtime_binding.validate_for_update
+                    if _update_inspection.get() and args in (('inspect',), ('inspect-stopped',))
+                    else admin.validate_binding)
+        binding = validate(admin.strict_json(raw))
         if binding['externalFiles'] != {str(path): admin.digest(data)}:
             raise ValueError('bound application companion changed')
     value = admin.strict_json(admin.run(('/usr/bin/python3', str(path), *args)))

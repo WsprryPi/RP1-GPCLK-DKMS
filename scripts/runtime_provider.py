@@ -535,6 +535,7 @@ def update_application(host, request, binding, retained, pending, saved, action)
     return saved
 
 
+@application.update_inspection()
 def update_plan(host, request):
     """Provider-private decisions behind a stable consumer envelope."""
     result, _ = inspect(host)
@@ -696,6 +697,7 @@ def installation_status(host):
             'operation': 'installation-status', 'status': 'neutral_ready', 'receipt': receipt}
 
 
+@application.update_inspection()
 def update_execute(host, request, approved):
     with host.update_lock():
         reviewed = update_plan(host, request)

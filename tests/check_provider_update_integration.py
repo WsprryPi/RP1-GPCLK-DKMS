@@ -179,7 +179,33 @@ class ContractTests(unittest.TestCase):
                 invalid['artifactSetSha256'] = binding.canonical_digest(invalid)
                 with self.assertRaises(ValueError):
                     binding.validate_for_update(invalid)
+            self.check_bound_inspection(host)
             self.check_release(host, interrupted)
+
+    def check_bound_inspection(self, host):
+        app = provider.application
+        path = provider.runtime_binding.APPLICATION
+        value = dict(host.value, externalFiles={path: provider.admin.digest(b'companion')})
+        value.pop('artifactSetSha256')
+        value['artifactSetSha256'] = provider.runtime_binding.canonical_digest(value)
+        def read(name, *args):
+            return json.dumps(value).encode() if name == provider.admin.BINDING else b'companion'
+        with mock.patch.object(app, 'installed_companion', return_value=Path(path)), \
+             mock.patch.object(provider.admin, 'read_regular', side_effect=read), \
+             mock.patch.object(provider.admin, 'run', return_value='{"contract":"wsprrypi-route-application-v1"}'):
+            with app.update_inspection():
+                app.helper('inspect')
+                app.helper('inspect-stopped')
+                with self.assertRaises(ValueError):
+                    app.helper('configure', 'gpio4')
+            with self.assertRaises(ValueError):
+                app.helper('inspect')
+            original = host.system.capture_application
+            def observe():
+                app.helper('inspect')
+                return original()
+            with mock.patch.object(host.system, 'capture_application', side_effect=observe):
+                provider.update_plan(host, provider_fixture.UpdateTests().request(host))
 
     def test_interrupted_managed_release_retries_from_neutral_restored(self):
         self.check_release(provider_fixture.RemovalHost(activated=True, source_commit='a'*40), True)
