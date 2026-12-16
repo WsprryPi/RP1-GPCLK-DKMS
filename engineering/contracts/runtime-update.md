@@ -154,7 +154,7 @@ ownership receipts remain readable across kernel changes. They do not establish
 current-kernel readiness. The provider still validates the full retained
 installation before removal.
 
-For 2.0.2, the incoming adapter may retire a fully verified active runtime from release 2.0.0 (8a724016587a3ecccf038ee26067c01c15c8473f, 2.0.0-1) or 2.0.1 (1f2aeb641279888ab06733db0eb8b017d10ebc14, 2.0.1-1). Version 2.0.0 requires the script companion. Version 2.0.1 permits the script or packaged companion. The package receipt, when installed, must match the binding. The same restrictions apply when resuming an interrupted inverse deployment. Normal activation still requires the current version. A 1.x installation must complete pending recovery and be removed through its original owner before installing 2.x.
+For 2.0.3, the incoming adapter may retire a fully verified active runtime from release 2.0.0 (8a724016587a3ecccf038ee26067c01c15c8473f, 2.0.0-1), 2.0.1 (1f2aeb641279888ab06733db0eb8b017d10ebc14, 2.0.1-1), or 2.0.2 (45c1bba8d545a9596d5b72a75178cc8580b14908, 2.0.2-1). Version 2.0.0 requires the script companion. Versions 2.0.1 and 2.0.2 permit the script or packaged companion. The package receipt, when installed, must match the binding. The same restrictions apply when resuming an interrupted inverse deployment. Normal activation still requires the current version. A 1.x installation must complete pending recovery and be removed through its original owner before installing 2.x.
 
 The same interface applies to uninstall preparation. Application ownership
 records remain application-owned. No provider API reads or rewrites WsprryPi's

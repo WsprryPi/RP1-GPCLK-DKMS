@@ -1357,9 +1357,13 @@ def existing_inventory(root: pathlib.Path, runner: Runner, *, strict: bool = Fal
     if strict:
         require(package.returncode in {0, 1}, "package inventory is unavailable")
     package_version = None
-    if package.returncode == 0:
+    # A remaining reverse dependency (even from a removed consumer with
+    # conffiles) can keep a versionless package name in dpkg's database.
+    dependency_only = package.stdout == "unknown ok not-installed\n\n" and not package.stderr
+    if package.returncode == 0 and not dependency_only:
         lines = package.stdout.splitlines()
-        require(len(lines) >= 2 and lines[0] == "install ok installed", "existing package state is ambiguous")
+        require(len(lines) == 2 and lines[0] == "install ok installed" and bool(lines[1].strip()),
+                "existing package state is ambiguous")
         package_version = lines[1]
     dkms = runner.run(["dkms", "status", "-m", DKMS_NAME], check=False)
     if strict:
@@ -3594,13 +3598,16 @@ def dispatch(args):
             plan['recordSha256']=record_digest(args.record)
             atomic_json(path,plan)
             envelope.update(public_plan(args))
+        # The installed facade can remove its own identity files during retirement.
         envelope.update(public_status(args.record))
         if args.record.exists(): envelope['facade']=publish_facade()
         elif operation=='remove':
             verify_provider_absent(args.root.resolve(strict=True),runner)
-            if retirement_proof(args.record,args.root).exists() or retirement_proof(args.record,args.root).is_symlink():
+            proof = retirement_proof(args.record, args.root)
+            if proof.exists() or proof.is_symlink():
                 retire_terminal_state(args.record,args.root.resolve(strict=True),runner)
             else:retire_facades()
+            envelope['retirementPending'] = proof.exists() or proof.is_symlink()
             envelope['postconditions']={'providerAbsent':True,'transmissionAuthorized':False}
         return envelope
 

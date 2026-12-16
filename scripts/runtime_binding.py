@@ -81,6 +81,7 @@ def validate(binding, *, product_version=PRODUCT_VERSION):
 # separately and authenticate the source against the runtime binding.
 PREDECESSORS = {
     '2.0.0': ('8a724016587a3ecccf038ee26067c01c15c8473f', '2.0.0-1'),
+    '2.0.2': ('45c1bba8d545a9596d5b72a75178cc8580b14908', '2.0.2-1'),
     '2.0.1': ('1f2aeb641279888ab06733db0eb8b017d10ebc14', '2.0.1-1'),
 }
 

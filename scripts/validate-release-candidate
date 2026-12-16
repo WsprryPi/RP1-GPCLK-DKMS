@@ -216,7 +216,7 @@ def _validate_snapshot(candidate, commit, release=False):
         # Run only the reconstructed commit's upgrade tests, without checkout caches.
         gate = command([sys.executable, '-I', '-B', 'tests/check_provider_update_integration.py',
                         '--active-release-gate'], cwd=source_dir, env=_git_env, timeout=60)
-        require(gate == b'active-runtime upgrades: 2.0.0 2.0.1 PASS\n',
+        require(gate == b'active-runtime upgrades: 2.0.0 2.0.1 2.0.2 PASS\n',
                 'missing mandatory active-runtime upgrade results')
         from version_identity import prepare_debian
         prepare_debian(source_dir)

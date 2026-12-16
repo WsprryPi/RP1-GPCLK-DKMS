@@ -33,6 +33,8 @@ ownership are refused before native DKMS can recursively remove them. Missing in
 modules may be rebuilt; changed bytes, changed modes, duplicate compressed
 artifacts, unlisted descendants and foreign registrations are refused.
 
+A removed consumer with retained configuration can still reference the provider in dpkg. A successful query returning exactly "unknown ok not-installed" with an empty version and no diagnostics establishes package absence only. DKMS, module, route, and runtime residue checks still apply. A provider in the config-files state or a partially installed state still blocks verified removal.
+
 The package creates the route group if absent and deliberately retains it on
 removal and purge: an administrator may have enrolled other accounts. It creates
 no runtime/development/application ownership record. Signing keys, certificates,

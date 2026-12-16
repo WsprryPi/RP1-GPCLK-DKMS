@@ -2542,6 +2542,30 @@ class RemovalPolicyTests(RunnerFixtures, unittest.TestCase):
                 dkms or MOD.CommandResult("", "", 0),
         })
 
+    def test_dependency_only_dpkg_entry_still_requires_clean_inventory(self):
+        reference = MOD.CommandResult("unknown ok not-installed\n\n", "", 0)
+        MOD.verify_provider_absent(self.root, self.absent_runner(package=reference))
+        for dkms in (MOD.CommandResult("rp1-gpclk-dkms/2.0.2: added", "", 0),
+                     MOD.CommandResult("", "unavailable", 1)):
+            with self.assertRaises(MOD.ContractError):
+                MOD.verify_provider_absent(self.root, self.absent_runner(package=reference, dkms=dkms))
+        (self.root / "usr/src/rp1-gpclk-dkms-2.0.2").mkdir(parents=True)
+        with self.assertRaises(MOD.ContractError):
+            MOD.verify_provider_absent(self.root, self.absent_runner(package=reference))
+
+    def test_only_exact_dependency_reference_counts_as_absent(self):
+        with self.assertRaises(MOD.ContractError):
+            MOD.verify_provider_absent(self.root, self.absent_runner(
+                package=MOD.CommandResult("unknown ok not-installed\n\n", "database warning", 0)))
+        for output in ("unknown ok not-installed\n2.0.2-1\n", "unknown ok not-installed\n",
+                       "unknown ok not-installed\n\ninstall ok installed\n2.0.2-1\n",
+                       "deinstall ok config-files\n2.0.2-1\n", "install ok unpacked\n\n",
+                       "install ok half-installed\n\n", "unknown reinstreq not-installed\n\n",
+                       "hold ok not-installed\n\n", "install ok installed\n\n"):
+            with self.subTest(output=output), self.assertRaises(MOD.ContractError):
+                MOD.verify_provider_absent(self.root, self.absent_runner(
+                    package=MOD.CommandResult(output, "", 0)))
+
     def test_stale_owned_records_allow_both_uninstall_steps_without_provider(self):
         for channel in ("release", "development"):
             for with_runtime in (False, True):
@@ -3338,6 +3362,23 @@ class TerminalRetirementTests(unittest.TestCase):
         self.runner=mock.Mock();self.runner.run.return_value=MOD.CommandResult('','',0)
 
     def retire(self):MOD.retire_terminal_state(self.record,self.root,self.runner)
+
+    def test_removal_reports_status_after_terminal_retirement(self):
+        args = fixture_args(["remove", "--record", str(self.record), "--root", str(self.root)])
+        args.plan_sha256 = MOD.public_plan(args)["planSha256"]
+        self.assertTrue(MOD.public_status(self.record)["retirementPending"])
+        identity = MOD.describe()
+        def read_identity():
+            self.assertTrue(self.proof.exists(), "identity read after facade removal")
+            return identity
+        with mock.patch.object(MOD.os, "geteuid", return_value=0), \
+             mock.patch.object(MOD, "describe", side_effect=read_identity), \
+             mock.patch.object(MOD, "lifecycle_lock"), mock.patch.object(MOD, "apt_ticket", return_value=None), \
+             mock.patch.object(MOD, "remove_owned_provider"), \
+             mock.patch.object(MOD, "retire_terminal_state", side_effect=lambda *_: self.proof.unlink()):
+            result = MOD.dispatch(args)
+        self.assertFalse(result["retirementPending"])
+        self.assertTrue(result["postconditions"]["providerAbsent"])
 
     def test_complete_owned_evidence_is_removed_and_retry_after_tree_removal_works(self):
         runtime=self.record.parent/'runtime-admin';runtime.mkdir(mode=0o700)
