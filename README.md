@@ -14,6 +14,8 @@ See [installation requirements](docs/installation.md) before changing providers.
 WsprryPi independently controls production provider selection. Build results
 do not establish hardware, timing, waveform, spectral, or RF qualification.
 
+[Published operator handbook](https://rp1docs.wsprrypi.net/) · [Documentation nexus](https://docs.wsprrypi.net/)
+
 ## Capabilities and use
 
 The module supports finite tone/gap sequences, exclusive ownership, passive
