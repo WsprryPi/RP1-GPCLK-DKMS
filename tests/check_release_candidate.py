@@ -445,6 +445,24 @@ class LinuxTests(unittest.TestCase):
                 with self.assertRaises((ValueError, self.validator.__globals__['jsonschema'].ValidationError)):
                     self.validator(candidate, self.commit)
 
+    def test_first_install_asset_binds_source_even_after_rehash(self):
+        helper = self.candidate/c.FIRST_INSTALL
+        self.assertEqual(helper.read_bytes(), (self.source/'scripts'/c.FIRST_INSTALL).read_bytes())
+        metadata = c.read_json((self.candidate/c.METADATA).read_bytes())
+        self.assertIn(c.FIRST_INSTALL, metadata['consumerContract']['requiredAssets'])
+        usage = c.command([_identity_sys.executable, '-IB', str(helper), '--help'])
+        self.assertIn(b'{admit,accept}', usage)
+        with tempfile.TemporaryDirectory(dir=self.base) as tmp:
+            destination = Path(tmp)/'changed'
+            shutil.copytree(self.candidate, destination)
+            forged = helper.read_bytes() + b'\n# substituted\n'
+            (destination/c.FIRST_INSTALL).write_bytes(forged)
+            metadata['aptFirstInstall']['sha256'] = c.sha(forged)
+            (destination/c.METADATA).write_bytes(c.canonical(metadata)+b'\n')
+            (destination/'SHA256SUMS').write_bytes(c.checksum_bytes(destination))
+            with self.assertRaisesRegex(ValueError, 'first-install asset'):
+                self.validator(destination, self.commit)
+
     def test_artifact_and_metadata_adversaries(self):
         def changed(name, mutation):
             destination = self.base/'changed'
@@ -485,6 +503,8 @@ class LinuxTests(unittest.TestCase):
             lambda v: v['signing'].update(privateKeyIncluded=True),
             lambda v: v['routes']['gpio4'].update(dtboSha256=v['routes']['gpio20']['dtboSha256']),
             lambda v: v['routes']['gpio20'].update(compatibilityId='v0.9.0-rp1-gpio20'),
+            lambda v: v['aptFirstInstall'].update(filename='other.py'),
+            lambda v: v['aptFirstInstall'].update(sha256='0'*64),
             lambda v: v['runtime'].update(binding='rp1-gpclk-runtime-binding-v2'),
             lambda v: v['modules'][1].update(name='rp1_gpclk_dkms'),
             lambda v: v['modules'][0].update(installedFileSha256='0'*64),

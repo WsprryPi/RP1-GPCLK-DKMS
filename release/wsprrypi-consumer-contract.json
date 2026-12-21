@@ -5,7 +5,9 @@
   "requiredAssets": [
     "SHA256SUMS",
     "rp1-gpclk-dkms-installation-manifest-v1.json",
-    "@PACKAGE_FILENAME@"
+    "@PACKAGE_FILENAME@",
+    "release-metadata.json",
+    "apt_first_install.py"
   ],
   "manifestKeys": [
     "administrationProtocol",

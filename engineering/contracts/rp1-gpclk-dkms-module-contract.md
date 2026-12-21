@@ -341,7 +341,7 @@ post-boot active routes separate, rejects ambiguous ownership, and exposes no
 qualification-plan interface. Package installation remains route-neutral and
 does not create runtime state.
 
-Active-runtime replacement requires the incoming provider's [runtime update procedure](runtime-update.md). For 2.0.3, the only supported older active releases are 2.0.0, 2.0.1, and 2.0.2 with their exact source identities. Retirement does not authorize loading older modules or bypassing the separate package preflight. Direct 1.x transitions remain unsupported.
+Active-runtime replacement requires the incoming provider's [runtime update procedure](runtime-update.md). For 2.0.4, the only supported older active releases are 2.0.0, 2.0.1, 2.0.2, and 2.0.3 with their exact source identities. Retirement does not authorize loading older modules or bypassing the separate package preflight. Direct 1.x transitions remain unsupported.
 
 The [package transition contract](../operations/package-lifecycle.md) requires
 read-only preflight before the package manager, exact inactive ownership, complete
@@ -458,6 +458,8 @@ retain prerelease ordering.
 
 The [release preparation procedure](../operations/release-candidate.md) defines
 exact clean-source builds, inventories, checksums, and independent reconstruction.
+The [first-install APT command](provider-lifecycle.md#first-install-apt-release-interface) ships separately from the package for pre-unpack admission and verified neutral activation.
+
 The package owns both interlocked modules; neither is loaded at installation. Both route overlays
 remain inactive under `/usr/lib`. Package operations do not modify boot routes
 or operate services. Native helper compatibility is checked against the package preflight policy;

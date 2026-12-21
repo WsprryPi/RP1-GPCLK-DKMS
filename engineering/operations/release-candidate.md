@@ -36,10 +36,10 @@ module_version=$(sed -n 's/^#define RP1_GPCLK_MODULE_VERSION "\(.*\)"/\1/p' incl
 ./scripts/validate-release-candidate --candidate /absolute/new-candidate --source-commit "$(git rev-parse HEAD)"
 ```
 
-The seven artifacts are the source archive, Debian package, installation manifest,
+The eight artifacts are the source archive, Debian package, `apt_first_install.py`, installation manifest,
 compatibility manifest, release metadata, candidate validation metadata, and
 `SHA256SUMS`. Candidates declare `published: false`; compatibility defaults to
-Unavailable without invented entries. Qualification fields remain false.
+Unavailable without invented entries. The validator verifies [first-install command](../contracts/provider-lifecycle.md#first-install-apt-release-interface) provenance against the exact source blob and runs its offline tests before independent package reconstruction. Qualification fields remain false.
 
 ## Ordinary release profile
 

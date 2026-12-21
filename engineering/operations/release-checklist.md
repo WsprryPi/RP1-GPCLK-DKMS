@@ -23,7 +23,7 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
   and representative-header checks for that source. Follow
   [testing guidance](../testing.md); inspect runners and record exact results,
   environments, skipped checks, and unresolved failures outside the checkout.
-- [ ] Require all three active-runtime upgrade tests from 2.0.0-1, 2.0.1-1, and 2.0.2-1. Candidate validation replays each exact source identity from a selected GPIO4 route and after interrupted retirement. Missing, skipped, or failed cases block the candidate. Verify that 1.x, substituted sources, and mismatched receipts remain refused.
+- [ ] Require all four active-runtime upgrade tests from 2.0.0-1, 2.0.1-1, 2.0.2-1, and 2.0.3-1. Candidate validation replays each exact source identity from a selected GPIO4 route and after interrupted retirement. Missing, skipped, or failed cases block the candidate. Verify that 1.x, substituted sources, and mismatched receipts remain refused.
 - [ ] Before publication, independently upgrade each published predecessor on a Pi 5 with a verified active runtime, saved GPIO4, transmission disabled, and no transmitter attached. Use the supported owning workflow and the exact candidate. Record the old and new identities, successful retirement, package replacement, clean service recovery, saved route, and disabled output for each run. An inactive package, a clean install, and offline fixture results cannot substitute for any of these upgrades.
 
 - [ ] Review licensing, source provenance, security implications, and support
@@ -50,7 +50,7 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
   [preparation procedure](release-candidate.md). For publication-shaped inputs,
   pass `--release` to both the builder and independent validator. Neither tool
   publishes a release or proves publication.
-- [ ] Verify the complete seven-artifact set: source archive, Debian package,
+- [ ] Verify the complete eight-artifact set: source archive, Debian package, `apt_first_install.py`,
   installation manifest, compatibility manifest, release metadata, candidate
   validation metadata, and `SHA256SUMS`. Check public filenames against the
   version policy and inspect package control, payload, modes, and lifecycle inputs.
@@ -85,6 +85,7 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
   an ordinary editable GitHub release with the appropriate stable/prerelease
   classification. Do not enable release immutability, tag/asset locks, mandatory
   attestations, or equivalent permanent publication restrictions.
+- [ ] Verify the standalone helper against its pinned Git blob, release metadata, and checksums before distribution. Exercise admission, configured-package acceptance, neutral retry, and active replay refusal with the exact helper and package on a disconnected eligible station. Repeat the byte comparisons after download.
 - [ ] Upload the exact validated artifact set, including checksums and provenance
   metadata, verify the completed release, then publish under the explicit
   publication authorization obtained above. Do not rebuild, rewrite metadata,

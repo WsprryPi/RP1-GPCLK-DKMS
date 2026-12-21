@@ -5,7 +5,7 @@ from version_identity import REPOSITORY, REPOSITORY_ID, expand, require_supporte
 from datetime import datetime, timezone
 import re
 from release_contract import (BEHAVIOR, COMPATIBILITY, DEB, DEBIAN,
-    MANIFEST, METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, canonical,
+    FIRST_INSTALL, MANIFEST, METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, canonical,
     command, inventory, package_members, read_json, require, sha, tools)
 
 
@@ -39,7 +39,7 @@ def validate_source(files):
             type(consumer.get('providerRepositoryId')) is int and
             consumer['providerRepositoryId'] == REPOSITORY_ID,
             'consumer provider authority differs')
-    require(consumer['requiredAssets'] == ['SHA256SUMS', MANIFEST, DEB],
+    require(consumer['requiredAssets'] == ['SHA256SUMS', MANIFEST, DEB, METADATA, FIRST_INSTALL],
             'consumer required assets differ from current package identity')
     uapi = read_json(files['uapi-identity.json'][1])
     require(uapi['sha256'] == sha(files['include/uapi/linux/rp1_gpclk.h'][1]), 'canonical UAPI mismatch')
@@ -101,6 +101,8 @@ def documents(files, commit, tree, timestamp, directory, release=False):
                        'sha256': sha(files['include/uapi/linux/'+name][1])}
                  for name in ('rp1_gpclk.h', 'rp1_route_admin.h')},
         'routes': routes,
+        'aptFirstInstall': {'filename': FIRST_INSTALL, 'sourcePath': 'scripts/'+FIRST_INSTALL,
+                            'sha256': sha(files['scripts/'+FIRST_INSTALL][1])},
         'runtime': {'binding': 'rp1-gpclk-runtime-binding-v1',
                     'readiness': 'rp1-gpclk-runtime-readiness-v1',
                     'update': 'rp1-gpclk-runtime-update-v1',

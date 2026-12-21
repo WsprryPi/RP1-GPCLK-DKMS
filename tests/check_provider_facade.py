@@ -84,14 +84,24 @@ class Tests(unittest.TestCase):
                 root=Path(raw).resolve();root.chmod(0o700);state=root/'state';state.mkdir(mode=0o700)
                 candidate=root/'candidate';candidate.mkdir()
                 payload=b'published';sha=api.sha256_bytes(payload)
-                sums=(sha+'  payload.bin\n').encode()
-                (candidate/'payload.bin').write_bytes(b'changed' if changed else payload)
-                (candidate/api.CHECKSUMS_NAME).write_bytes(sums)
                 tag='v'+identity.describe()['productVersion']
+                helper = (Path(api.__file__).parent/'apt_first_install.py').read_bytes()
+                provenance = dict(sourceCommit='e'*40, releaseTag=tag, aptFirstInstall=dict(
+                    filename='apt_first_install.py', sourcePath='scripts/apt_first_install.py',
+                    sha256=api.sha256_bytes(helper)))
+                files = {'payload.bin':payload, 'apt_first_install.py':helper,
+                         'release-metadata.json':api.canonical(provenance)}
+                files[api.CHECKSUMS_NAME] = ''.join(
+                    api.sha256_bytes(data)+'  '+name+'\n' for name,data in files.items()).encode()
+                for name,data in files.items():
+                    (candidate/name).write_bytes(data)
+                if changed:
+                    (candidate/'payload.bin').write_bytes(b'changed')
                 release={'tag_name':tag,'assets':[{'name':name,'state':'uploaded',
-                    'digest':'sha256:'+digest,'browser_download_url':api.REPOSITORY_URL.removesuffix('.git')+'/releases/download/'+tag+'/'+name}
-                    for name,digest in [('payload.bin',sha),(api.CHECKSUMS_NAME,api.sha256_bytes(sums))]]}
-                client=mock.Mock();client.json.return_value=release;client.bytes.return_value=sums
+                    'digest':'sha256:'+api.sha256_bytes(data),'browser_download_url':api.REPOSITORY_URL.removesuffix('.git')+'/releases/download/'+tag+'/'+name}
+                    for name,data in files.items()]}
+                client=mock.Mock();client.json.return_value=release
+                client.bytes.side_effect=lambda url,**kwargs:files[url.rsplit('/',1)[1]]
                 resolved={'tag':tag,'commit':'e'*40,'checkout':{'path':str(Path(__file__).resolve().parents[1])},
                     'manifest':{'package':{'filename':'payload.bin','sha256':sha}}}
                 args=Namespace(command='verify-release',state_dir=state,requirements=None,tag=tag,compare_candidate=candidate)

@@ -420,6 +420,37 @@ class CurrentDefaultTests(unittest.TestCase):
 
 
 class ReleaseTests(RunnerFixtures, unittest.TestCase):
+    def test_publication_requires_first_install_even_if_checksums_are_rewritten(self):
+        client = mock.Mock()
+        MOD.verify_first_install_asset({'tag':'v2.0.3'}, {}, {}, client)
+        client.bytes.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp)
+            (source/'scripts').mkdir()
+            helper = 'apt_first_install.py'
+            metadata = 'release-metadata.json'
+            data = b'fixture'
+            (source/'scripts'/helper).write_bytes(data)
+            resolved = dict(tag='v2.0.4', commit='b'*40, checkout=dict(path=tmp))
+            with self.assertRaisesRegex(MOD.ContractError, 'missing'):
+                MOD.verify_first_install_asset(resolved, {}, {}, client)
+            doc = dict(sourceCommit=resolved['commit'], releaseTag=resolved['tag'],
+                       aptFirstInstall=dict(filename=helper, sourcePath='scripts/'+helper, sha256=digest(data)))
+            files = {helper:data, metadata:MOD.canonical(doc)}
+            client.bytes.side_effect = lambda name, **kwargs: files[name]
+            def check():
+                MOD.verify_first_install_asset(resolved, {k:k for k in files},
+                                               {k:digest(v) for k,v in files.items()}, client)
+            check()
+            files[helper] += b'changed'
+            with self.assertRaisesRegex(MOD.ContractError, 'download'):
+                check()
+            files[helper] = data
+            files[metadata] = MOD.canonical(dict(doc, sourceCommit='c'*40))
+            with self.assertRaisesRegex(MOD.ContractError, 'provenance'):
+                check()
+
+
     def test_release_resolution_binds_exact_runtime_source_checkout(self):
         package = b"fixture package"
         manifest = valid_manifest()

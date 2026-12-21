@@ -23,7 +23,8 @@ MANIFEST = 'rp1-gpclk-dkms-installation-manifest-v1.json'
 METADATA = 'release-metadata.json'
 COMPATIBILITY = 'rp1-gpclk-compatibility-manifest.json'
 RESULT = 'candidate-validation.json'
-ASSETS = {SOURCE, DEB, MANIFEST, METADATA, COMPATIBILITY, RESULT, 'SHA256SUMS'}
+FIRST_INSTALL = 'apt_first_install.py'
+ASSETS = {FIRST_INSTALL, SOURCE, DEB, MANIFEST, METADATA, COMPATIBILITY, RESULT, 'SHA256SUMS'}
 BEHAVIOR = dict(routeNeutral=True, outputDisabled=True, loadsModule=False,
                 appliesOverlay=False, editsBootConfiguration=False, operatesServices=False)
 MODULES = ['rp1_gpclk_dkms', 'rp1_route_controller']

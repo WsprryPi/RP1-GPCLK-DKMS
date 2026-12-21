@@ -38,7 +38,7 @@ sys.pycache_prefix = _cache.name
 sys.path.insert(0, str(_root/'scripts'))
 import jsonschema
 from version_identity import REPOSITORY, REPOSITORY_ID, expand, require_supported_product
-from release_contract import (ASSETS, BEHAVIOR, COMPATIBILITY, DEB, DEBIAN, MANIFEST,
+from release_contract import (ASSETS, FIRST_INSTALL, BEHAVIOR, COMPATIBILITY, DEB, DEBIAN, MANIFEST,
     METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, build_environment, canonical,
     checksum_bytes, command, epoch, git, inventory, package_members, read_json,
     require, sha, source_archive, source_files, tar_members, tools, write_source)
@@ -75,6 +75,9 @@ def _validate_snapshot(candidate, commit, release=False):
     source = (candidate/SOURCE).read_bytes()
     require(source == source_archive(files, timestamp), 'source archive/commit/tree or deterministic metadata mismatch')
     tar_members(source, timestamp)
+    helper = (candidate/FIRST_INSTALL).read_bytes()
+    require(helper and helper == files['scripts/'+FIRST_INSTALL][1],
+            'first-install asset differs from provider source')
     manifest = read_json((candidate/MANIFEST).read_bytes())
     schema = expand(read_json(files['schema/rp1-gpclk-dkms-installation-manifest-v1.schema.json'][1]))
     jsonschema.Draft202012Validator(schema).validate(manifest)
@@ -130,7 +133,7 @@ def _validate_snapshot(candidate, commit, release=False):
     metadata = read_json((candidate/METADATA).read_bytes())
     exact(metadata, ('schema schemaVersion SPDX-License-Identifier classification published productVersion '
         'debianVersion intendedTag releaseTag releaseUrl githubAssetDigest sourceCommit sourceTree sourceArchive '
-        'package installationManifestSha256 packageOwnership controlInventory dkms modules uapi routes runtime '
+        'package installationManifestSha256 packageOwnership controlInventory dkms modules uapi routes aptFirstInstall runtime '
         'signing build qualification consumerContract').split(), 'provenance')
     require(type(metadata['schemaVersion']) is int and
             all(type(metadata['packageOwnership'].get(k)) is int for k in ('uid', 'gid')) and
@@ -171,6 +174,9 @@ def _validate_snapshot(candidate, commit, release=False):
             'packagePath': package_path, 'dtboSha256': member_map[package_path]['sha256']}
     require(metadata['routes'] == routes and routes['gpio4']['dtboSha256'] != routes['gpio20']['dtboSha256'],
             'overlay/compatibility substitution')
+    require(metadata['aptFirstInstall'] == {'filename': FIRST_INSTALL,
+            'sourcePath': 'scripts/'+FIRST_INSTALL, 'sha256': sha(helper)},
+            'first-install provenance mismatch')
     require(metadata['runtime'] == {'binding': 'rp1-gpclk-runtime-binding-v1',
         'readiness': 'rp1-gpclk-runtime-readiness-v1', 'update': 'rp1-gpclk-runtime-update-v1',
         'tools': {n: sha(data) for n, (_, data) in files.items() if n.startswith('scripts/runtime_') and n.endswith('.py')},
@@ -184,6 +190,8 @@ def _validate_snapshot(candidate, commit, release=False):
     require(metadata['consumerContract'] == expand(read_json(files['release/wsprrypi-consumer-contract.json'][1])),
             'consumer contract mismatch')
     consumer = metadata['consumerContract']
+    require(consumer['requiredAssets'] == ['SHA256SUMS', MANIFEST, DEB, METADATA, FIRST_INSTALL],
+            'first-install asset missing from consumer requirements')
     require_supported_product(VERSION)
     require(manifest['repository'] == consumer.get('providerRepository') == REPOSITORY and
             type(consumer.get('providerRepositoryId')) is int and
@@ -216,8 +224,11 @@ def _validate_snapshot(candidate, commit, release=False):
         # Run only the reconstructed commit's upgrade tests, without checkout caches.
         gate = command([sys.executable, '-I', '-B', 'tests/check_provider_update_integration.py',
                         '--active-release-gate'], cwd=source_dir, env=_git_env, timeout=60)
-        require(gate == b'active-runtime upgrades: 2.0.0 2.0.1 2.0.2 PASS\n',
+        require(gate == b'active-runtime upgrades: 2.0.0 2.0.1 2.0.2 2.0.3 PASS\n',
                 'missing mandatory active-runtime upgrade results')
+        gate = command([sys.executable, '-I', '-B', 'tests/check_apt_first_install.py',
+                        '--release-gate'], cwd=source_dir, env=_git_env, timeout=60)
+        require(gate == b'APT first install PASS\n', 'missing mandatory first-install results')
         from version_identity import prepare_debian
         prepare_debian(source_dir)
         command(['dpkg-buildpackage', '--no-sign', '-b'], cwd=source_dir, env=build_environment(timestamp))

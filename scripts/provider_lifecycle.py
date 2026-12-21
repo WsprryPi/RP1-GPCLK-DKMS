@@ -3347,6 +3347,30 @@ def lifecycle_lock(path=pathlib.Path('/run/lock')):
     finally:os.close(fd)
 
 
+def verify_first_install_asset(resolved, assets, hashes, client):
+    # Historical releases have no pre-unpack command. Never infer that the
+    # command is optional from the download's own checksum inventory.
+    if parse_semver(resolved['tag'])[0] < (2, 0, 4):
+        return
+    name = 'apt_first_install.py'
+    metadata_name = 'release-metadata.json'
+    require(all(key in assets and key in hashes for key in (name, metadata_name)),
+            'first-install release assets missing')
+    source = pathlib.Path(resolved['checkout']['path']) / 'scripts' / name
+    require(source.is_file() and not source.is_symlink(), 'first-install source missing')
+    helper = client.bytes(assets[name], limit=MAX_METADATA_BYTES, allow_asset_redirect=True)
+    require(helper and helper == source.read_bytes() and sha256_bytes(helper) == hashes[name],
+            'first-install download differs from source or checksums')
+    raw = client.bytes(assets[metadata_name], limit=MAX_METADATA_BYTES, allow_asset_redirect=True)
+    require(sha256_bytes(raw) == hashes[metadata_name], 'first-install metadata checksum differs')
+    metadata = strict_json(raw)
+    require(isinstance(metadata, dict) and metadata.get('sourceCommit') == resolved['commit']
+            and metadata.get('releaseTag') == resolved['tag']
+            and metadata.get('aptFirstInstall') == dict(filename=name, sourcePath='scripts/'+name,
+                                                         sha256=hashes[name]),
+            'first-install release provenance differs')
+
+
 def verify_release(args, runner):
     """Audit a published artifact without reading or changing installed state."""
     state=secure_state_dir(args.state_dir)
@@ -3369,6 +3393,7 @@ def verify_release(args, runner):
     for item in release['assets']:
         name=item['name'];authoritative_asset_url(resolved['tag'],name,assets[name])
         if item.get('digest') is not None:require(item['digest']=='sha256:'+expected[name],'published asset digest differs: '+name)
+    verify_first_install_asset(resolved, assets, hashes, client)
     if args.compare_candidate is not None:
         candidate=args.compare_candidate
         require(candidate.is_absolute() and candidate.resolve(strict=True)==candidate and candidate.is_dir(), 'candidate directory substituted')
