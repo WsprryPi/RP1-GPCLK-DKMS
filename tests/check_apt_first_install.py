@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apt_first_install as first
+from version_identity import DEBIAN, VERSION
 
 
 class Admission(unittest.TestCase):
@@ -27,9 +28,9 @@ class Admission(unittest.TestCase):
         p.retirement_proof.return_value = self.state/'retired'
         p.apt_ticket.return_value = None
         self.commit = 'c'*40
-        manifest = dict(package=dict(sha256='archive'), debianVersion='2.0.3-1', productVersion='2.0.3')
+        manifest = dict(package=dict(sha256='archive'), debianVersion=DEBIAN, productVersion=VERSION)
         candidate = dict(channel='release', commit=self.commit, manifest=manifest,
-                         packagePath=str(self.state/'driver.deb'), tag='v2.0.3')
+                         packagePath=str(self.state/'driver.deb'), tag='v'+VERSION)
         p.load_plan.return_value = dict(client=first.CLIENT, resolved=candidate,
                                         decision=dict(install=True), dryRun=False)
         p.sha256_bytes.return_value = 'plan'
@@ -53,9 +54,9 @@ class Admission(unittest.TestCase):
 
     def query(self, cmd):
         if cmd[0] == 'dpkg-query':
-            return SimpleNamespace(stdout='install ok installed 2.0.3-1')
+            return SimpleNamespace(stdout='install ok installed '+DEBIAN)
         self.assertEqual(cmd[0], 'modinfo')
-        return SimpleNamespace(stdout={'version':'2.0.3', 'vermagic':'kernel SMP'}[cmd[2]])
+        return SimpleNamespace(stdout={'version':VERSION, 'vermagic':'kernel SMP'}[cmd[2]])
 
     def invoke(self, action):
         args = SimpleNamespace(action=action, state=self.state, plan='plan', archive='archive')

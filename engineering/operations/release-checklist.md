@@ -23,7 +23,7 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
   and representative-header checks for that source. Follow
   [testing guidance](../testing.md); inspect runners and record exact results,
   environments, skipped checks, and unresolved failures outside the checkout.
-- [ ] Require all four active-runtime upgrade tests from 2.0.0-1, 2.0.1-1, 2.0.2-1, and 2.0.3-1. Candidate validation replays each exact source identity from a selected GPIO4 route and after interrupted retirement. Missing, skipped, or failed cases block the candidate. Verify that 1.x, substituted sources, and mismatched receipts remain refused.
+- [ ] Require all five active-runtime upgrade tests from 2.0.0-1, 2.0.1-1, 2.0.2-1, 2.0.3-1, and 2.0.4-1. Candidate validation replays each exact source identity from a selected GPIO4 route and after interrupted retirement. Missing, skipped, or failed cases block the candidate. Verify that 1.x, substituted sources, and mismatched receipts remain refused.
 - [ ] Before publication, independently upgrade each published predecessor on a Pi 5 with a verified active runtime, saved GPIO4, transmission disabled, and no transmitter attached. Use the supported owning workflow and the exact candidate. Record the old and new identities, successful retirement, package replacement, clean service recovery, saved route, and disabled output for each run. An inactive package, a clean install, and offline fixture results cannot substitute for any of these upgrades.
 
 - [ ] Review licensing, source provenance, security implications, and support

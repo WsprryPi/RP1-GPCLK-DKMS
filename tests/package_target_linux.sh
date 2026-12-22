@@ -82,6 +82,8 @@ dpkg-query -W dkms
 if [ "$policy" = unsupported ]; then
     test "$(dpkg --print-architecture)" = armhf
     grep -qx VERSION_CODENAME=bookworm /usr/lib/os-release
+fi
+if [ "$policy" = unsupported ] || [ "$policy" = inactive ]; then
     test ! -e /etc/rp1-gpclk-dkms/disable-dkms
     test ! -e /var/lib/wsprrypi-apt/enrollment.json
     apt-get install --no-install-recommends -y "$candidate"

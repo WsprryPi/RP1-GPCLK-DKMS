@@ -80,6 +80,7 @@ def validate(binding, *, product_version=PRODUCT_VERSION):
 # A package receipt has no Git identity, so check its exact Debian revision
 # separately and authenticate the source against the runtime binding.
 PREDECESSORS = {
+    '2.0.4': ('9a7b24f6ca141ac64235aec26c406480995558d6', '2.0.4-1'),
     '2.0.3': ('4120fa3509ecf6cd048f02c3075384f18a7dc3ea', '2.0.3-1'),
     '2.0.0': ('8a724016587a3ecccf038ee26067c01c15c8473f', '2.0.0-1'),
     '2.0.2': ('45c1bba8d545a9596d5b72a75178cc8580b14908', '2.0.2-1'),

@@ -36,7 +36,7 @@ can make the original failure harder to diagnose.
    [ready/neutral status](status.md), and check that **Transmit enabled** is off.
    Resume normal operation only after those checks and your RF-path checks.
 
-For an active installation of 2.0.0, 2.0.1, 2.0.2, or 2.0.3, use the owning installer to prepare the runtime before upgrading to 2.0.4. For 1.x, finish pending recovery and remove the provider through its original installer or package owner before installing 2.x.
+For an active installation of 2.0.0, 2.0.1, 2.0.2, 2.0.3, or 2.0.4, use the owning installer to prepare the runtime before upgrading to 2.0.5. For 1.x, finish pending recovery and remove the provider through its original installer or package owner before installing 2.x.
 
 Foreign or modified files and mixed ownership are preserved through refusal.
 Direct package upgrade/downgrade is not a rollback procedure. Development-to-release migration and incompatible transitions require owning cleanup,

@@ -94,12 +94,10 @@ jobs:
       - name: Inactive provider upgrade and deferred target detection
         timeout-minutes: 10
         run: |
-          for board in pi5 pi4; do
+          for board in pi5 pi4 aplus; do
             tests/with_package_board.sh --prepare "$board" "$RUNNER_TEMP/rp1-$board"
-          done
-          for policy in disabled inactive; do
-            board=pi5
-            if [ "$policy" = inactive ]; then board=pi4; fi
+            policy=inactive
+            if [ "$board" = pi5 ]; then policy=disabled; fi
             docker run --rm --network none --cap-drop ALL \
               --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
               --security-opt no-new-privileges --tmpfs /sys:rw,nosuid,nodev,noexec,size=1m \

@@ -41,6 +41,39 @@ class Tests(unittest.TestCase):
             with self.subTest(model=model, ids=ids), self.assertRaises(ValueError):
                 guard.classify(model, ids)
 
+    def test_armv6_a_plus_shared_tree(self):
+        model = 'Raspberry Pi Model A Plus Rev 1.1'
+        board = 'raspberrypi,model-b-plus'
+        soc = 'brcm,bcm2835'
+        for name in (board, 'raspberrypi,model-a-plus'):
+            self.assertEqual(guard.classify(model, [name, soc]), 'inactive')
+        self.assertEqual(guard.classify('Raspberry Pi Model B Plus Rev 1.2', [board, soc]), 'inactive')
+        for ids in ([board, 'brcm,bcm2712'], ['raspberrypi,5-model-b', soc],
+                    ['raspberrypi,model-b', soc], [board, soc, 'raspberrypi,model-a-plus'],
+                    [board, soc, 'brcm,bcm2712']):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                guard.classify(model, ids)
+
+    def test_a_plus_policy_before_enrollment(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(guard, 'OWNER_UID', os.getuid()), \
+                patch.dict(os.environ, SYSTEMD_OFFLINE='0'), patch.object(guard.subprocess, 'check_output') as query:
+            root = Path(directory).resolve()
+            (root/'var/lib').mkdir(parents=True)
+            tree = root/'sys/firmware/devicetree/base'
+            tree.mkdir(parents=True)
+            (tree/'model').write_bytes(b'Raspberry Pi Model A Plus Rev 1.1\0')
+            ids = tree/'compatible'
+            ids.write_bytes(b'raspberrypi,model-b-plus\0brcm,bcm2835\0')
+            self.assertEqual(guard.policy(root, guard.regular), 'inactive')
+            record = root/'var/lib/wsprrypi-apt/enrollment.json'
+            record.parent.mkdir()
+            record.write_text('{"rp1":"disabled"}')
+            self.assertEqual(guard.policy(root, guard.regular), 'inactive')
+            ids.write_bytes(b'raspberrypi,model-b-plus\0brcm,bcm2712\0')
+            with self.assertRaises(ValueError):
+                guard.policy(root, guard.regular)
+            query.assert_not_called()
+
     def test_enrollment_optout_and_deferred_detection(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(guard, 'OWNER_UID', os.getuid()):
             root = Path(directory).resolve()

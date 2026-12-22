@@ -42,6 +42,10 @@ def classify(model, compatibles):
     }
     if board[0] in family and model in family[board[0]] and soc[0] in ('brcm,bcm2712','brcm,bcm2712d0'):
         return 'eligible'
+    # The original A+ can boot the B+ device tree on Bookworm.
+    if (model == 'Raspberry Pi Model A Plus' and board[0] == 'raspberrypi,model-b-plus'
+            and soc[0] == 'brcm,bcm2835'):
+        return 'inactive'
     older = {
         'model-a': ('Model A', 'bcm2835'), 'model-a-plus': ('Model A Plus', 'bcm2835'),
         'model-b': ('Model B', 'bcm2835'), 'model-b-plus': ('Model B Plus', 'bcm2835'),

@@ -12,6 +12,7 @@ fi
 case "$1" in
     pi5) model='Raspberry Pi 5 Model B Rev 1.0'; board=5-model-b; soc=bcm2712 ;;
     cm5) model='Raspberry Pi Compute Module 5 Rev 1.0'; board=5-compute-module; soc=bcm2712 ;;
+    aplus) model='Raspberry Pi Model A Plus Rev 1.1'; board=model-b-plus; soc=bcm2835 ;;
     pi4) model='Raspberry Pi 4 Model B Rev 1.5'; board=4-model-b; soc=bcm2711 ;;
     *) exit 2 ;;
 esac
