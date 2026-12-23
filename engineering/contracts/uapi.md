@@ -191,3 +191,14 @@ and is not proof of future state.
 `GPIO4` and `GPIO20` remain separate administrative routes. Querying or
 acquiring one route never remuxes it, substitutes another route, or transfers
 evidence between routes.
+
+## ARM userspace compatibility
+
+Every consumer command and the route administration command takes a pointer
+to a fixed-width record. On a 64-bit kernel with CONFIG_COMPAT, compat_ptr_ioctl
+converts the outer armhf pointer and forwards the same command and open file to
+the native handler. Submission embeds zero-extended user addresses in aligned
+64-bit fields. The native handler uses u64_to_user_ptr and copies bounded arrays.
+No field translation, alternate command numbers or separate authorization path
+is required. New commands must preserve these properties or provide explicit
+translation before registration.

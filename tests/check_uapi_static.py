@@ -161,4 +161,15 @@ for observation in ('snapshot->gpio_safe', 'snapshot->clock_quiescent',
                     'snapshot->owner_present', 'snapshot->lease_present',
                     'snapshot->drain_state'):
     assert observation in target_client
+
+# Compat must use the native file context and the same validation boundaries.
+main = (R/'src/rp1_gpclk_main.c').read_text()
+assert 'return rp1_gpclk_uapi_dispatch(file, command, argument);' in main
+assert 'default:\n\t\treturn -EOPNOTSUPP;' in d
+assert d.count('copy_from_user(&request, user, sizeof(request))') == 7
+assert d.count('rp1_gpclk_header_valid(&request.header, sizeof(request))') == 7
+assert 'if (!rp1_gpclk_execution_allowed(context))' in d
+assert 'context->owner, &request, drive_state, tones, events' in d
+for field in ('tones_ptr', 'events_ptr'):
+    assert f'memdup_user(u64_to_user_ptr(request.{field})' in d
 print('canonical UAPI static safety contract: PASS')

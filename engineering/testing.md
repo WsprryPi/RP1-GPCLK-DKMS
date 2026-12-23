@@ -13,6 +13,7 @@ provides a maintained dependency inventory; provisioning that environment can
 use the network, while ordinary checks need no network, privilege or hardware.
 
 ```sh
+python3 tests/arm_compat.py
 make check
 make package-check
 ```
@@ -357,3 +358,18 @@ fixtures describe malformed topologies; repository text discovery does not
 execute probe or resource-conflict behavior. Target tests require separate
 authorization.
 Their presence alone establishes no semantic or hardware coverage.
+
+## Physical runtime compatibility
+
+Run the Clang cross-target ABI check above before qualification. It compares
+all field offsets, sizes, alignment and ioctl values and compiles both operation
+tables with and without CONFIG_COMPAT using test declarations.
+
+For driver or runtime compatibility changes, verify native ARM64 and native
+armhf userspace separately on stock 64-bit kernels. With explicit authorization,
+transmitter disconnected and transmission disabled, install the exact candidate,
+verify both module versions, establish GPIO4 through the owner, read the consumer
+snapshot through native Python and verify application readiness and quiescent
+clock, GPIO and DMA. A neutral installation cannot prove active communication.
+The second architecture may use a clean installation. Follow the
+[release checklist](operations/release-checklist.md) for physical upgrade scope.

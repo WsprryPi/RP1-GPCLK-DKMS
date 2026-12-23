@@ -21,7 +21,7 @@ jobs:
       - name: Install build tools
         timeout-minutes: 15
         run: |
-          packages=(build-essential device-tree-compiler shellcheck debhelper dh-dkms python3-jsonschema zstd)
+          packages=(build-essential clang device-tree-compiler shellcheck debhelper dh-dkms python3-jsonschema zstd)
           apt=(apt-get -o APT::Update::Error-Mode=any -o Acquire::Languages=none -o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::https::Timeout=15)
           for mirror in https://mirror.math.princeton.edu/pub/ubuntu/ https://archive.ubuntu.com/ubuntu/ https://mirrors.edge.kernel.org/ubuntu/; do
             printf '%s\n' "$mirror" | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
@@ -31,6 +31,8 @@ jobs:
             fi
           done
           exit 1
+      - name: Compare ARM64 and armhf ioctl contracts
+        run: python3 tests/arm_compat.py
       - name: Offline contracts and host C tests
         run: make check
       - name: Verify source eligibility without a published release

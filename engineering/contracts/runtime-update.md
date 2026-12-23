@@ -35,8 +35,8 @@ For current-provider preparation and supported previous-kernel removal, the firs
 
 A supported backend selected between installations can be preserved. A later plan for the same update uses the original update capture. A change to the reviewed companion intent or administrator mask blocks restoration. A service stopped behind an owned inhibitor requires attributable pre-inhibition evidence. The failure diagnostic includes the underlying reason and identifies a stopped and still-inhibited service when both observations are available.
 
-The incoming adapter accepts only its current runtime product identity and
-exact package baseline. It does not invoke historical helpers. Unattributable
+The incoming adapter accepts the current identity and, for retirement only,
+the exact predecessors listed under [compatibility and recovery](#compatibility-and-recovery). It does not invoke historical helpers. Unattributable
 inhibition or changed evidence blocks recovery. Preserve the installation
 records and use the lifecycle that owns them.
 
@@ -154,7 +154,7 @@ ownership receipts remain readable across kernel changes. They do not establish
 current-kernel readiness. The provider still validates the full retained
 installation before removal.
 
-For 2.0.5, the incoming adapter may retire a fully verified active runtime from release 2.0.0 (8a724016587a3ecccf038ee26067c01c15c8473f, 2.0.0-1), 2.0.1 (1f2aeb641279888ab06733db0eb8b017d10ebc14, 2.0.1-1), 2.0.2 (45c1bba8d545a9596d5b72a75178cc8580b14908, 2.0.2-1), 2.0.3 (4120fa3509ecf6cd048f02c3075384f18a7dc3ea, 2.0.3-1), or 2.0.4 (9a7b24f6ca141ac64235aec26c406480995558d6, 2.0.4-1). Version 2.0.0 requires the script companion. Versions 2.0.1 through 2.0.4 permit the script or packaged companion. The package receipt, when installed, must match the binding. The same restrictions apply when resuming an interrupted inverse deployment. Normal activation still requires the current version. A 1.x installation must complete pending recovery and be removed through its original owner before installing 2.x.
+For 2.0.6, the incoming adapter may retire a fully verified active runtime from release 2.0.0 (8a724016587a3ecccf038ee26067c01c15c8473f, 2.0.0-1), 2.0.1 (1f2aeb641279888ab06733db0eb8b017d10ebc14, 2.0.1-1), 2.0.2 (45c1bba8d545a9596d5b72a75178cc8580b14908, 2.0.2-1), 2.0.3 (4120fa3509ecf6cd048f02c3075384f18a7dc3ea, 2.0.3-1), 2.0.4 (9a7b24f6ca141ac64235aec26c406480995558d6, 2.0.4-1), or 2.0.5 (39ee92fa4cbac10c5bfe265e050d597848a1b725, 2.0.5-1). Version 2.0.0 requires the script companion. Versions 2.0.1 through 2.0.5 permit the script or packaged companion. The package receipt, when installed, must match the binding. The same restrictions apply when resuming an interrupted inverse deployment. Normal activation still requires the current version. A 1.x installation must complete pending recovery and be removed through its original owner before installing 2.x.
 
 The same interface applies to uninstall preparation. Application ownership
 records remain application-owned. No provider API reads or rewrites WsprryPi's
@@ -180,6 +180,18 @@ A subsequent plan permits only the inverse filesystem deployment. Interrupted
 inverse removal retains its normal before/after ownership checks and exact
 deployment identity. No step activates a route, enables output, changes boot
 configuration, or substitutes modules from the running kernel.
+
+### Failed armhf idle observation
+
+A predecessor without consumer compat dispatch may retain an active route
+and an inhibited service after a failed idle request. The incoming adapter
+cannot replace the running handler before retirement. A selected route with
+an unverified snapshot fails update preparation. Preserve the original
+journals, service intent, package, configuration and ownership records.
+Use the owning recovery workflow and replan only after observing the result.
+If safe retirement remains impossible, keep the service inhibited. A separately
+authorized clean installation on disposable media requires preserving evidence
+first. It supplies no active-upgrade evidence.
 
 ## Acceptance boundary
 

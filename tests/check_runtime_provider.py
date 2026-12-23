@@ -185,6 +185,16 @@ class Host:
 
 
 class Tests(unittest.TestCase):
+    def test_idle_error_is_not_readiness(self):
+        idle = dict(schemaVersion=1, contract=provider.client.CONTRACT, operation='idle',
+                    status='error', error=dict(code='fail-closed', message='[Errno 25] ioctl'))
+        with patch.object(provider.client, 'exchange', side_effect=[manager_ready()['query'], idle]):
+            result = provider.Host().manager()
+        self.assertEqual(result, {'status': 'error', 'detail': 'runtime idle failed: [Errno 25] ioctl'})
+        for change in (dict(operation='query'), dict(error=None), dict(schemaVersion=True)):
+            with self.assertRaisesRegex(ValueError, 'runtime idle response schema'):
+                provider.validate_idle({}, {**idle, **change})
+
     def inspect(self, host, **routes):
         return provider.inspect(host, **routes)[0]
 

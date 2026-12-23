@@ -1,5 +1,7 @@
 rp1-gpclk-dkms (@DEBIAN_VERSION@) UNRELEASED; urgency=medium
 
+  * Forward armhf consumer ioctls on compatible 64-bit kernels and preserve
+    idle observation errors during readiness checks.
   * Maintain RP1-GPCLK-DKMS development source, route-neutral packaging, and
     independently versioned runtime interfaces.
 

@@ -137,6 +137,9 @@ class ContractTests(unittest.TestCase):
     def test_active_release_2_0_4(self):
         self.check_predecessor('2.0.4', '9a7b24f6ca141ac64235aec26c406480995558d6')
 
+    def test_active_release_2_0_5(self):
+        self.check_predecessor('2.0.5', '39ee92fa4cbac10c5bfe265e050d597848a1b725')
+
     def check_predecessor(self, version, commit):
         from version_identity import REPOSITORY, LIFECYCLE, VERSION, DEBIAN
         def release(product_version, debian):
@@ -309,10 +312,10 @@ if __name__ == "__main__":
         suite = unittest.TestSuite(ContractTests(name) for name in
                                    ('test_active_release_2_0_0', 'test_active_release_2_0_1',
                                     'test_active_release_2_0_2', 'test_active_release_2_0_3',
-                                    'test_active_release_2_0_4'))
+                                    'test_active_release_2_0_4', 'test_active_release_2_0_5'))
         result = unittest.TextTestRunner(verbosity=2).run(suite)
-        if result.testsRun != 5 or not result.wasSuccessful() or result.skipped:
+        if result.testsRun != 6 or not result.wasSuccessful() or result.skipped:
             sys.exit(1)
-        print('active-runtime upgrades: 2.0.0 2.0.1 2.0.2 2.0.3 2.0.4 PASS')
+        print('active-runtime upgrades: 2.0.0 2.0.1 2.0.2 2.0.3 2.0.4 2.0.5 PASS')
         sys.exit(0)
     __import__("nonempty_unittest").main()

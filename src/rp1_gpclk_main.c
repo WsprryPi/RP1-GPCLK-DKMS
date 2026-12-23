@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only OR MIT
 #include <linux/atomic.h>
+#include <linux/compat.h>
 #include <linux/fs.h>
 #include <linux/limits.h>
 #include <linux/module.h>
@@ -141,6 +142,9 @@ static const struct file_operations rp1_gpclk_fops = {
 	.open = rp1_gpclk_open,
 	.release = rp1_gpclk_release,
 	.unlocked_ioctl = rp1_gpclk_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl = compat_ptr_ioctl,
+#endif
 };
 
 static int rp1_gpclk_probe(struct platform_device *pdev)

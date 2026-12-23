@@ -55,8 +55,13 @@ def validate_idle(query, idle):
     if (not isinstance(query, dict) or not isinstance(idle, dict) or
             type(idle.get('schemaVersion')) is not int or idle['schemaVersion'] != 1 or
             idle.get('contract') != client.CONTRACT or
-            idle.get('operation') != 'idle' or idle.get('status') != 'ok' or
-            not isinstance(idle.get('state'), dict)):
+            idle.get('operation') != 'idle'):
+        raise ValueError('runtime idle response schema')
+    error = idle.get('error')
+    if (idle.get('status') == 'error' and isinstance(error, dict) and
+            error.get('code') == 'fail-closed' and isinstance(error.get('message'), str)):
+        raise ValueError('runtime idle failed: ' + error['message'][:256])
+    if idle.get('status') != 'ok' or not isinstance(idle.get('state'), dict):
         raise ValueError('runtime idle response schema')
     state = query.get('state')
     output = idle['state'].get('outputLifecycle')

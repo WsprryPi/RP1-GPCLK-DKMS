@@ -36,7 +36,20 @@ can make the original failure harder to diagnose.
    [ready/neutral status](status.md), and check that **Transmit enabled** is off.
    Resume normal operation only after those checks and your RF-path checks.
 
-For an active installation of 2.0.0, 2.0.1, 2.0.2, 2.0.3, or 2.0.4, use the owning installer to prepare the runtime before upgrading to 2.0.5. For 1.x, finish pending recovery and remove the provider through its original installer or package owner before installing 2.x.
+For an active installation of 2.0.0, 2.0.1, 2.0.2, 2.0.3, 2.0.4, or 2.0.5, use the owning installer to prepare the runtime before upgrading to 2.0.6. For 1.x, finish pending recovery and remove the provider through its original installer or package owner before installing 2.x.
+
+On a 64-bit kernel with 32-bit armhf userspace, earlier 2.0 releases can select
+GPIO4 but fail to read the consumer device. An idle response error or
+`Inappropriate ioctl for device` can leave the application stopped. Version
+2.0.6 supports these requests on kernels with CONFIG_COMPAT.
+
+Keep transmission disabled and preserve the settings, ownership receipts,
+journals and recovery files. Use the owning installer to inspect and recover
+the deployment before retrying. If it cannot verify idle state or prior service
+intent, leave the service inhibited. Do not delete journals, force module
+removal or restart the application manually. For a disposable installation
+that cannot be retired safely, preserve the evidence and use an authorized
+clean installation on the same card.
 
 Foreign or modified files and mixed ownership are preserved through refusal.
 Direct package upgrade/downgrade is not a rollback procedure. Development-to-release migration and incompatible transitions require owning cleanup,

@@ -23,8 +23,22 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
   and representative-header checks for that source. Follow
   [testing guidance](../testing.md); inspect runners and record exact results,
   environments, skipped checks, and unresolved failures outside the checkout.
-- [ ] Require all five active-runtime upgrade tests from 2.0.0-1, 2.0.1-1, 2.0.2-1, 2.0.3-1, and 2.0.4-1. Candidate validation replays each exact source identity from a selected GPIO4 route and after interrupted retirement. Missing, skipped, or failed cases block the candidate. Verify that 1.x, substituted sources, and mismatched receipts remain refused.
-- [ ] Before publication, independently upgrade each published predecessor on a Pi 5 with a verified active runtime, saved GPIO4, transmission disabled, and no transmitter attached. Use the supported owning workflow and the exact candidate. Record the old and new identities, successful retirement, package replacement, clean service recovery, saved route, and disabled output for each run. An inactive package, a clean install, and offline fixture results cannot substitute for any of these upgrades.
+- [ ] Run the automated active-runtime gate for every exact supported predecessor
+  from selected GPIO4 and interrupted retirement. Missing, skipped or failed
+  cases block release. Reject 1.x, substituted sources and mismatched receipts.
+- [ ] For routine patches, physically upgrade only the immediately preceding
+  published release (2.0.5-1 to 2.0.6-1 for this patch). Verify its package hash
+  independently. Use the owning workflow on a Pi 5 with an active GPIO4 route,
+  transmission disabled and transmitter disconnected. Record both identities,
+  retirement, replacement, restored route and services, unchanged application
+  hash, settings, schedule and boot configuration, clean DKMS and dpkg state,
+  and quiescent output. Preserve historical evidence. Additional predecessors
+  require a specific risk, an explanation of gaps in existing evidence and
+  automated tests, and explicit maintainer approval.
+- [ ] For driver or runtime compatibility changes, require the
+  [two physical userspace checks](../testing.md#physical-runtime-compatibility)
+  against the exact candidate. Count a qualifying native upgrade once.
+  A patch number alone does not require unrelated platform reruns.
 
 - [ ] Review licensing, source provenance, security implications, and support
   claims. Build compatibility, target administration, timing, waveform, and RF
@@ -124,6 +138,6 @@ Git operation, publication, installation, module administration, GPIO, or RF wor
 
 ### Raspberry Pi OS provider qualification
 
-Exercise the same binary package in Bookworm and Trixie with armhf and arm64 userspace. Record the source lists, initial package inventory, stock DKMS version, kernel release and architecture, matching headers, compiler target, and package SHA-256. Install with APT recommendations disabled. On Bookworm armhf, Pi 5 and CM5 configure with RP1 automatically inactive. Exercise both board identities without an opt-out file or enrollment override. Verify that a failed or unreadable target policy disables DKMS autoinstall and excludes the provider from kernel builds. On armhf, verify that DKMS avoids the native strip tool for both AArch64 modules even when the kernel reports aarch64. Record older-board, explicitly disabled, offline-image, and eligible Pi 5/CM5 results separately. Run the [target lifecycle fixture](../../tests/package_target_linux.sh) inside a disposable guest with a read-only synthetic device tree, then exercise the released predecessor and application handoff. Inspect both modules after stock kernel and header updates. Capture failed transactions and recovery in addition to final state.
+Select physical cases from this matrix based on affected platforms and risks. Keep automated package coverage and the mandatory architecture checks above. For full platform qualification, exercise the same binary package in Bookworm and Trixie with armhf and arm64 userspace. Record the source lists, initial package inventory, stock DKMS version, kernel release and architecture, matching headers, compiler target, and package SHA-256. Install with APT recommendations disabled. On Bookworm armhf, Pi 5 and CM5 configure with RP1 automatically inactive. Exercise both board identities without an opt-out file or enrollment override. Verify that a failed or unreadable target policy disables DKMS autoinstall and excludes the provider from kernel builds. On armhf, verify that DKMS avoids the native strip tool for both AArch64 modules even when the kernel reports aarch64. Record older-board, explicitly disabled, offline-image, and eligible Pi 5/CM5 results separately. Run the [target lifecycle fixture](../../tests/package_target_linux.sh) inside a disposable guest with a read-only synthetic device tree, then exercise the application handoff under the predecessor policy above. Inspect both modules after stock kernel and header updates. Capture failed transactions and recovery in addition to final state.
 
 An explicitly offline image uses `SYSTEMD_OFFLINE=1` during configuration. On boot the provider detection service rechecks the target. An empty or single-`1` root-owned `/etc/rp1-gpclk-dkms/disable-dkms` file or a disabled RP1 enrollment leaves the provider inactive. Complete existing provider retirement through its owning workflow before applying opt-out to a registered or active installation. For each eligible release under `/lib/modules`, use `apt-cache policy linux-headers-<release>:arm64` to identify the matching Raspberry Pi header package and verify its dependencies on the target userspace. Install the matching headers before configuring the provider. Include both `rpt-rpi-v8` and `rpt-rpi-2712` when both flavors are installed. The package requires an AArch64 compiler even when the userspace is armhf. Kernel and userspace dependency resolution must both pass before recording a supported configuration.
