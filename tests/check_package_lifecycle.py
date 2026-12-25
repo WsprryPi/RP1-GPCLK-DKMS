@@ -692,26 +692,38 @@ class MetadataTests(unittest.TestCase):
             with self.subTest(code=code, text=text[:60]), self.assertRaises(ValueError): parse(text, code)
 
 
+def installed_snapshot(version=VERSION, debian=DEBIAN, kernels=coverage.KERNELS):
+    return dict(packageManager='ii  '+debian, packageQueryExit=0, dkmsExit=0,
+                sourceTrees=[f'/usr/src/rp1-gpclk-dkms-{version}'],
+                modules=[dict(version=version, installedFileSha256='a'*64,
+                              vermagic=kernel+' SMP modversions aarch64', aliases='',
+                              controllerInterlock='1' if module == 'rp1_gpclk_dkms' else '',
+                              depends='rp1_route_controller' if module == 'rp1_gpclk_dkms' else '',
+                              path=f'/lib/modules/{kernel}/updates/dkms/{module}.ko')
+                         for kernel in kernels for module in ('rp1_gpclk_dkms', 'rp1_route_controller')],
+                dkms='\n'.join(f'rp1-gpclk-dkms/{version}, {k}, aarch64: installed' for k in kernels))
+
+
 class CoverageTests(unittest.TestCase):
     def test_upgrade_admission(self):
         import copy
-        def installed(version, debian):
-            return dict(packageManager='ii  '+debian, packageQueryExit=0, dkmsExit=0,
-                        modules=[dict(version=version, installedFileSha256='a'*64,
-                                      path=f'/lib/modules/{kernel}/updates/dkms/{module}.ko')
-                                 for kernel in coverage.KERNELS for module in ('rp1_gpclk_dkms', 'rp1_route_controller')],
-                        dkms='a: installed\nb: installed')
         fixture = coverage.fixture_identity()
-        old = installed(fixture['version'], fixture['debianVersion'])
-        new = installed(VERSION, DEBIAN)
-        absent = dict(modules=[], dkms='', sourceTrees=[])
+        old = installed_snapshot(fixture['version'], fixture['debianVersion'])
+        new = installed_snapshot()
+        absent = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=1,
+                      packageManager='dpkg-query: no packages found matching rp1-gpclk-dkms')
+        partial = dict(old, packageManager='iF  '+fixture['debianVersion'], modules=[],
+                       dkms='rp1-gpclk-dkms/'+fixture['version']+': added')
+        failed = dict(old, packageManager='pi  '+fixture['debianVersion'])
+        purge = ['dpkg', '--purge', coverage.PACKAGE]
+        original = ['dpkg', '-i', '/predecessor/rp1-gpclk-dkms_'+fixture['debianVersion']+'_all.deb']
         report = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
         refusal = dict(report, status='refused',
                        error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
         permit = dict(report, status='permitted', transition='upgrade', routeSelected=False)
         steps = [
             dict(stage='version-fixture-install', exitStatus=0, after=old,
-                 command=['dpkg', '-i', '/predecessor/rp1-gpclk-dkms_'+fixture['debianVersion']+'_all.deb']),
+                 before=absent, command=original),
             dict(stage='extract-incoming-upgrade', before=old, after=old, exitStatus=0,
                  command=['dpkg-deb', '-x', str(coverage.ARCHIVE), str(coverage.INCOMING/'root')]),
             dict(stage='refuse-incoming-upgrade', command=coverage.GUARD, exitStatus=1,
@@ -720,16 +732,51 @@ class CoverageTests(unittest.TestCase):
                  before=old, after=old, diagnosticTail=json.dumps(permit)),
             dict(stage='passive-version-upgrade', command=['dpkg', '-i', str(coverage.ARCHIVE)],
                  exitStatus=0, before=old, after=new),
-            dict(stage='purge', exitStatus=0, before=new, after=absent)]
+            dict(stage='refuse-direct-downgrade-before-dpkg', exitStatus=1, before=new, after=new,
+                 command=['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN]),
+            dict(stage='rollback-remove-successor', exitStatus=0, before=new, after=absent, command=purge),
+            dict(stage='failed-rollback', exitStatus=1, before=absent, after=partial, command=original),
+            dict(stage='retry-exact-rollback-configure', exitStatus=0, before=partial, after=old,
+                 command=['dpkg', '--configure', coverage.PACKAGE]),
+            dict(stage='failed-owning-predecessor-removal', exitStatus=1, before=old, after=failed, command=purge),
+            dict(stage='final-predecessor-cleanup', exitStatus=0, before=failed, after=absent, command=purge),
+            dict(stage='successor-clean-install', exitStatus=0, before=absent, after=new,
+                 command=['dpkg', '-i', '/candidate/'+coverage.DEB]),
+            dict(stage='purge', exitStatus=0, before=new, after=absent, command=purge)]
         def assess(sequence):
-            with patch.dict(coverage.RULES, {'17': coverage.RULES['17']}, clear=True), \
-                    patch.object(coverage, 'catalog', return_value=cases):
-                return coverage.attribute(dict(scenario='predecessor', steps=sequence))[0]['stepIndices']
-        cases = coverage.catalog()
+            rows = coverage.attribute(dict(scenario='predecessor', steps=sequence))
+            self.assertEqual([r['caseId'] for r in rows], ['17', '18', '19', '56', '57', '58', '66', '67'])
+            return rows[0]['stepIndices']
         self.assertEqual(assess(steps), [1, 2, 3, 4])
+        for index, other in ((0, new), (4, old)):
+            state = steps[index]['after']
+            first, second = state['dkms'].splitlines()
+            for lines in ((first,), (first, first), (first, second, first), (first, other['dkms'].splitlines()[1]),
+                          (first, second.replace('aarch64', 'x86_64')), (first, second.replace('rp1-gpclk-dkms', 'other')),
+                          (first, second.replace('installed', 'built')), (first, second+'-weak'),
+                          (first, second+' (Differences between built and installed modules)'),
+                          (first, second, 'rp1-gpclk-dkms/9.9.9: added')):
+                sequence = copy.deepcopy(steps)
+                sequence[index]['after']['dkms'] = '\n'.join(lines)
+                with self.subTest(index=index, lines=lines), self.assertRaises(ValueError):
+                    assess(sequence)
+            for change in (dict(sourceTrees=[]), dict(sourceTrees=other['sourceTrees']),
+                           dict(sourceTrees=state['sourceTrees']+other['sourceTrees']),
+                           dict(packageManager=other['packageManager']), dict(dkmsExit=1), dict(packageQueryExit=1)):
+                sequence = copy.deepcopy(steps)
+                sequence[index]['after'].update(change)
+                with self.subTest(index=index, change=change), self.assertRaises(ValueError):
+                    assess(sequence)
+            for change in (dict(vermagic='other SMP'), dict(version='9.9.9'), dict(controllerInterlock='0'),
+                           dict(depends=''), dict(aliases='foreign'), dict(path=state['modules'][1]['path'])):
+                sequence = copy.deepcopy(steps)
+                sequence[index]['after']['modules'][0].update(change)
+                with self.subTest(index=index, change=change), self.assertRaises(ValueError):
+                    assess(sequence)
+        new['dkms'] = '\n'.join(reversed(new['dkms'].splitlines()))
         old['modules'][0]['path'] += '.xz'
         self.assertEqual(assess(steps), [1, 2, 3, 4])
-        for i in range(1, 5):
+        for i in range(1, len(steps)):
             for sequence in (steps[:i]+steps[i+1:], steps[:i]+steps[i-1:i]+steps[i:],
                              steps[:i-1]+[steps[i], steps[i-1]]+steps[i+1:]):
                 with self.assertRaises(ValueError):
@@ -744,18 +791,52 @@ class CoverageTests(unittest.TestCase):
                               (3, dict(command=['true'])), (3, dict(exitStatus=1)), (3, dict(after=new)),
                               (3, dict(diagnosticTail=json.dumps(dict(permit, transition='same')))),
                               (3, dict(diagnosticTail=json.dumps(dict(permit, error='conflict')))),
-                              (4, dict(command=['dpkg', '-i', 'other'])), (4, dict(before=new))):
+                              (4, dict(command=['dpkg', '-i', 'other'])), (4, dict(before=new)),
+                              (6, dict(command=['true'])), (7, dict(command=['dpkg', '-i', 'other'])),
+                              (8, dict(command=['dpkg', '--configure', 'other'])),
+                              (10, dict(exitStatus=1)), (11, dict(command=original)),
+                              (12, dict(after=dict(absent, packageManager='iF  '+DEBIAN, packageQueryExit=0)))):
             sequence = copy.deepcopy(steps)
             sequence[index].update(change)
             with self.assertRaises(ValueError):
                 assess(sequence)
 
+    def test_native_states(self):
+        removed = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=0,
+                       packageManager='rc  '+DEBIAN)
+        self.assertTrue(coverage.state_is('absent', {}, removed))
+        self.assertFalse(coverage.state_is('purged', {}, removed))
+        for status in ('iF  '+DEBIAN, 'iU  '+DEBIAN, 'ii  '+DEBIAN, ''):
+            self.assertFalse(coverage.state_is('absent', {}, dict(removed, packageManager=status)))
+        self.assertFalse(coverage.state_is('absent', {}, dict(removed, packageQueryExit=2)))
+        first, second = coverage.KERNELS
+        self.assertTrue(coverage.state_is('one-kernel', {}, installed_snapshot(kernels=[first])))
+        self.assertFalse(coverage.state_is('one-kernel', {}, installed_snapshot(kernels=[second])))
+        revision = DEBIAN.rsplit('-', 1)[0]+'-2'
+        self.assertTrue(coverage.state_is('absent', {}, dict(removed, packageManager='rc  '+revision), debian=revision))
+        revised = installed_snapshot(debian=revision)
+        self.assertTrue(coverage.state_is('installed', {}, revised, VERSION, revision))
+        fixture = coverage.fixture_identity()
+        old = installed_snapshot(fixture['version'], fixture['debianVersion'])
+        self.assertTrue(coverage.state_is('version-fixture', {}, old))
+        old['packageManager'] = 'pi  '+fixture['debianVersion']
+        self.assertTrue(coverage.state_is('version-fixture-remove-failed', {}, old))
+        old.update(packageManager='iF  '+fixture['debianVersion'], modules=[],
+                   dkms='rp1-gpclk-dkms/'+fixture['version']+': added')
+        self.assertTrue(coverage.state_is('version-fixture-partial', {}, old))
+        old.update(sourceTrees=revised['sourceTrees'])
+        self.assertFalse(coverage.state_is('version-fixture-partial', {}, old))
+        failed = dict(installed_snapshot(), packageManager='iF  '+DEBIAN, modules=[])
+        for name, status in [('failed-add', ''), ('failed-build', ': added'), ('failed-install', f', {first}, aarch64: built')]:
+            failed['dkms'] = 'rp1-gpclk-dkms/'+VERSION+status if status else ''
+            self.assertTrue(coverage.state_is(name, {}, failed))
+            self.assertFalse(coverage.state_is(name, {}, dict(failed, dkms='other/1: added')))
+
     def test_independent_preinstall_vector_and_adversaries(self):
         import copy
-        absent = {'packageManager': '', 'modules': [], 'dkms': '', 'sourceTrees': [],
+        absent = {'packageManager': 'in', 'packageQueryExit': 0, 'modules': [], 'dkms': '', 'dkmsExit': 0, 'sourceTrees': [],
                   'bootSha256': 'a'*64, 'endpointsAbsent': True, 'modulesUnloaded': True}
-        installed = dict(absent, packageManager=('ii  ' + DEBIAN + ''),
-                         modules=[{'version': VERSION}]*4, dkms='x: installed\ny: installed', sourceTrees=['source'])
+        installed = dict(absent, **installed_snapshot())
         steps = [
             {'stage': 'interrupted-preinstall', 'command': ['dpkg', '-i', 'candidate'],
              'exitStatus': 1, 'before': absent, 'after': absent},

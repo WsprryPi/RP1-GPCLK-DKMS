@@ -269,6 +269,24 @@ class Tests(unittest.TestCase):
             self.refused()
             self.assertEqual(route.run('remove', self.root)['route'], 0)
 
+    def test_provider_framing(self):
+        provider = b'raspberrypi,rp1-gpio'
+        for number in (1, 2):
+            for data in (None, provider, b'other\0'+provider, provider+b'\0fallback',
+                         b'\0'+provider+b'\0', provider+b'\0\0fallback\0'):
+                prop = self.live(number).parent/'gpio/compatible'
+                if data is None:
+                    prop.unlink()
+                else:
+                    prop.write_bytes(data)
+                self.refused()
+                self.assertEqual(route.run('remove', self.root)['route'], 0)
+            for data in (provider+b'\0fallback\0', b'other\0'+provider+b'\0'):
+                (self.live(number).parent/'gpio/compatible').write_bytes(data)
+                self.admission()
+                self.assertEqual(route.run('status', self.root)['route'], number)
+                self.assertEqual(route.run('remove', self.root)['route'], 0)
+
     def test_selected_pinctrl(self):
         tree = self.root/'sys/firmware/devicetree/base'
         for number, pin, other in ((1, 'gpio4', 'gpio20'), (2, 'gpio20', 'gpio4')):

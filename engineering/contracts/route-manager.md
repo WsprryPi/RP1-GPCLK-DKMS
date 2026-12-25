@@ -19,7 +19,9 @@ Status and selection require agreement with active_route, the unique enabled
 DT endpoint name, route and pin, and clock device presence. Neutral requires
 no route node, reserved pinctrl child or clock device. Each selected route
 requires exactly its five named pinctrl states with matching pins under
-the unique enabled RP1 GPIO provider on the endpoint’s bus. The kernel
+the unique enabled RP1 GPIO provider on the endpoint’s bus. Its compatible
+list must contain `raspberrypi,rp1-gpio`. Each entry, including the last,
+must be nonempty and NUL-terminated. The kernel
 validates the referenced resources. APPLY checks neutral state before mutation.
 Status and selection reread the controller after inspection to reject session
 or generation changes. The snapshot cannot reserve future state.

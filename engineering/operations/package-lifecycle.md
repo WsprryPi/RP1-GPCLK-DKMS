@@ -289,6 +289,22 @@ remain stubs, and they do not qualify live runtime retirement.
 
 ## Snapshot metadata
 
+For a configured build, the runner and host check the Debian version separately
+from the product version. Exactly one matching source directory must remain
+under `/usr/src`. Native DKMS status must report one unqualified
+`package/version, kernel, aarch64: installed` line per expected kernel in any
+order, with no other registrations or warnings. Both module paths, versions,
+kernel vermagic, installed hashes and the consumer interlock must agree.
+A packaging revision can reuse the same product version. A rollback must
+restore the retained predecessor identity. Failed builds can leave the
+registration added without installed modules.
+
+The predecessor scenario requires continuous observations through downgrade
+refusal, successor purge, rollback, retry, predecessor purge and fresh install.
+Removal can leave a Debian configuration record. Purge must clear that record.
+A failed package query cannot establish absence unless it reports the named
+package missing.
+
 Each installed module is queried once with native `modinfo --null`. The bounded
 parser accepts raw `key=value` and generated `key: value` records, preserves
 repeated alias ordering, requires one nonempty version and vermagic, rejects

@@ -29,7 +29,7 @@ sys.path.insert(0, '/source/tools')
 from lifecycle_results import (context, decode, envelope, input_identity,
                                source_identity)
 from lifecycle_process import owned_process, run_owned
-from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, check_admission, state_is
+from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, KERNELS, check_admission, state_is
 from lifecycle_metadata import metadata, module_stamp
 from package_preflight import module_elf
 from release_contract import inventory, package_members
@@ -42,10 +42,8 @@ OUT = Path('/results')
 DEB = Path('/candidate') / PACKAGE_FILE
 FIXTURE = json.loads((Path(__file__).resolve().parents[1]/'release/lifecycle-version-fixture-v1.json').read_bytes())
 OLD = Path('/predecessor') / (PACKAGE + '_' + FIXTURE['debianVersion'] + '_all.deb')
-KERNELS = ('6.18.50+rpt-rpi-2712', '6.18.50+rpt-rpi-v8')
 STEPS = []
 FOREIGN_MODULES = {}
-MATRIX = expand(json.loads(Path('/source/release/package-lifecycle-matrix-v1.json').read_text()))
 
 
 def require(condition, message):
@@ -104,9 +102,11 @@ def snapshot():
                 'module changed during snapshot')
     package = raw(['dpkg-query', '-W', '-f=${db:Status-Abbrev} ${Version}', PACKAGE])
     dkms = raw(['dkms', 'status', '-m', PACKAGE])
+    sources = sorted(Path('/usr/src').glob(PACKAGE+'-*'))
+    require(all(p.is_dir() and not p.is_symlink() for p in sources), 'invalid source directory')
     return {'packageManager': package.stdout.strip(), 'packageQueryExit': package.returncode,
             'dkms': dkms.stdout.strip(), 'dkmsExit': dkms.returncode, 'modules': modules,
-            'sourceTrees': sorted(str(p) for p in Path('/usr/src').glob(PACKAGE+'-*')),
+            'sourceTrees': [str(p) for p in sources],
             'endpointsAbsent': all(not Path('/dev', n).exists() for n in ('rp1-gpclk', 'rp1-route-admin')),
             'modulesUnloaded': all(not Path('/sys/module', n).exists() for n in NAMES),
             'bootSha256': sha(Path('/boot/firmware/config.txt'))}
@@ -151,19 +151,15 @@ def neutral():
         require(path.exists() and sha(path) == digest, 'foreign module artifact changed')
 
 
-def installed(state):
-    require(state['packageManager'] == f'ii  {DEBIAN}', 'package is not configured')
-    require(len(state['modules']) == 2*len(KERNELS), 'module/kernel set differs')
-    require(state['dkms'].count(': installed') == len(KERNELS), 'DKMS kernel set differs')
-    for module in state['modules']:
-        if Path(module['path']).name.startswith('rp1_gpclk_dkms.'):
-            require(module['controllerInterlock'] == '1' and module['depends'] == 'rp1_route_controller' and
-                    not module['aliases'], 'consumer/controller build profile differs')
+def installed(state, version=VERSION, debian=DEBIAN):
+    require(state_is('installed', {}, state, version, debian),
+            'incorrect configured package, source, DKMS or module identity')
     neutral()
+    return state
 
 
-def absent(state):
-    require(not state['modules'] and not state['sourceTrees'] and not state['dkms'], 'provider residue after removal')
+def absent(state, debian=DEBIAN):
+    require(state_is('absent' if debian else 'purged', {}, state, debian=debian), 'provider residue after removal')
     base = Path('/var/lib/dkms', PACKAGE)
     require(not base.exists() or not any(base.iterdir()), 'stale DKMS objects after removal')
     manifest = json.loads(Path('/candidate/rp1-gpclk-dkms-installation-manifest-v1.json').read_text())
@@ -400,15 +396,9 @@ def fault(stage):
         Path('/tmp/lifecycle-fault').unlink()
     else:
         require(not Path('/tmp/lifecycle-fault').exists(), 'injection point was not reached')
-    state_name, registrations, modules = {
-        'add': ('failed-add', 0, 0), 'build': ('failed-build', 1, 0),
-        'gcc': ('failed-build', 1, 0), 'install': ('failed-install', 1, 0),
-        'depmod': ('failed-index', 2, 4), 'remove': ('failed-remove', 2, 4),
-        'purge': ('failed-purge', 2, 4), 'remove-depmod': ('failed-remove-index', 0, 0)}[stage]
-    expected = (MATRIX['states'][state_name]['packageManager'], registrations, modules)
-    state = STEPS[-1]['after']
-    require((state['packageManager'], len(state['dkms'].splitlines()), len(state['modules'])) == expected,
-            'failure state differs from the lifecycle matrix: '+stage)
+    state_name = {'gcc': 'failed-build', 'depmod': 'failed-index',
+                  'remove-depmod': 'failed-remove-index'}.get(stage, 'failed-'+stage)
+    require(state_is(state_name, {}, STEPS[-1]['after']), 'failure state differs from the lifecycle matrix: '+stage)
     if removing:
         absent(run('retry-remove', command))
     else:
@@ -499,15 +489,15 @@ def multi_kernel():
     second = Path('/lib/modules', KERNELS[1])
     shutil.move(str(second), '/tmp/held-kernel')
     state = run('install-nonrunning-kernel', ['dpkg', '-i', DEB])
-    require(len(state['modules']) == 2, 'one-kernel module set differs')
+    require(state_is('one-kernel', {}, state), 'one-kernel module set differs')
     absent(run('one-kernel-purge', ['dpkg', '--purge', PACKAGE]))
     state = run('reinstall-one-kernel', ['dpkg', '-i', DEB])
-    require(len(state['modules']) == 2, 'one-kernel reinstall set differs')
+    require(state_is('one-kernel', {}, state), 'one-kernel reinstall set differs')
     shutil.move('/tmp/held-kernel', str(second))
     installed(run('new-kernel-autoinstall', ['dkms', 'autoinstall', '-k', KERNELS[1]]))
     installed(run('exact-autoinstall-noop', ['dkms', 'autoinstall', '-k', KERNELS[1]]))
     state = run('kernel-removal', ['dkms', 'remove', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[1]])
-    require(len(state['modules']) == 2, 'kernel removal damaged retained kernel')
+    require(state_is('one-kernel', {}, state), 'kernel removal damaged retained kernel')
     installed(run('kernel-readdition', ['dkms', 'autoinstall', '-k', KERNELS[1]]))
     absent(run('purge', ['dpkg', '--purge', PACKAGE]))
 
@@ -675,12 +665,13 @@ def predecessor(digest):
     run('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], 1)
     absent(run('rollback-remove-successor', ['dpkg', '--purge', PACKAGE]))
     Path('/tmp/lifecycle-fault').write_text('build')
-    run('failed-rollback', ['dpkg', '-i', OLD], 1)
+    state = run('failed-rollback', ['dpkg', '-i', OLD], 1)
+    require(state_is('version-fixture-partial', {}, state), 'unexpected rollback failure state')
     state = run('retry-exact-rollback-configure', ['dpkg', '--configure', PACKAGE])
     require(state_is('version-fixture', {}, state), 'synthetic version rollback retry did not converge')
     Path('/tmp/lifecycle-fault').write_text('remove')
     state = run('failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 1)
-    require(len(state['modules']) == 2 * len(KERNELS), 'failed removal lost modules')
+    require(state_is('version-fixture-remove-failed', {}, state), 'failed removal changed predecessor')
     absent(run('final-predecessor-cleanup', ['dpkg', '--purge', PACKAGE]))
     installed(run('successor-clean-install', ['dpkg', '-i', DEB]))
     absent(run('purge', ['dpkg', '--purge', PACKAGE]))

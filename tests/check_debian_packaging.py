@@ -69,6 +69,12 @@ class Tests(unittest.TestCase):
             record.parent.mkdir()
             record.write_text('{"rp1":"disabled"}')
             self.assertEqual(guard.policy(root, guard.regular), 'inactive')
+            for prop in (tree/'model', ids):
+                data = prop.read_bytes()
+                prop.write_bytes(data[:-1])
+                with self.assertRaises(ValueError):
+                    guard.policy(root, guard.regular)
+                prop.write_bytes(data)
             ids.write_bytes(b'raspberrypi,model-b-plus\0brcm,bcm2712\0')
             with self.assertRaises(ValueError):
                 guard.policy(root, guard.regular)

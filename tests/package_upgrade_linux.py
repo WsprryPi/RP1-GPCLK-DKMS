@@ -71,7 +71,7 @@ def main():
             'package':{'sha256':sha(package.read_bytes())},'packageInventory':inventory(members)}))
         spec=importlib.util.spec_from_file_location('lifecycle_fixture','/source/tests/package_lifecycle_linux.py')
         lifecycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(lifecycle)
-        lifecycle.VERSION=successor;lifecycle.DEBIAN=debian_version(successor,revision)
+        successor_deb = debian_version(successor, revision)
         lifecycle.DEB=package;lifecycle.OLD=packages[VERSION]
         Path('/candidate').symlink_to(candidate)
         lifecycle.setup()
@@ -81,54 +81,49 @@ def main():
             subprocess.run([sys.executable, '-I', str(sources[version]/'scripts/package_preflight.py'),
                             'unpack', '--package', str(packages[version])], check=True)
         preflight(VERSION)
-        run('install-A','dpkg','-i',str(packages[VERSION]))
-        original=lifecycle.snapshot()
+        original = lifecycle.installed(run('install-A','dpkg','-i',str(packages[VERSION])))
         stamps={m['path']:Path(m['path']).stat().st_mtime_ns for m in original['modules']}
         preflight(VERSION)
-        run('repeat-A','dpkg','-i',str(packages[VERSION]))
+        lifecycle.installed(run('repeat-A','dpkg','-i',str(packages[VERSION])))
         assert stamps == {p:Path(p).stat().st_mtime_ns for p in stamps}, 'repeat rebuilt installed modules'
         run('preflight-same-version-replacement','python3','-I',str(sources[VERSION]/'scripts/package_preflight.py'),
             'unpack','--package',str(conflict))
-        run('replace-same-version-build','dpkg','-i',str(conflict))
-        replacement=lifecycle.snapshot()
-        assert all(m['version'] == VERSION for m in replacement['modules'])
+        replacement = lifecycle.installed(run('replace-same-version-build','dpkg','-i',str(conflict)))
         assert any(m['installedFileSha256'] != n['installedFileSha256']
                    for m,n in zip(replacement['modules'],original['modules'])), 'changed source was not rebuilt'
         packages[VERSION]=conflict
         stamps={m['path']:Path(m['path']).stat().st_mtime_ns for m in replacement['modules']}
         Path('/usr/libexec/rp1-gpclk-dkms/version_identity.py').unlink()
         preflight(VERSION)
-        run('repair-missing-identity-helper','dpkg','-i',str(packages[VERSION]))
+        lifecycle.installed(run('repair-missing-identity-helper','dpkg','-i',str(packages[VERSION])))
         assert stamps == {p:Path(p).stat().st_mtime_ns for p in stamps}, 'helper repair rebuilt modules'
         assert not Path('/usr/libexec/rp1-gpclk-dkms/__pycache__').exists(), 'unowned helper bytecode'
         preflight(successor)
-        lifecycle.installed(run('upgrade-A-to-B','dpkg','-i',str(package)))
-        assert not Path('/usr/src',PACKAGE+'-'+VERSION).exists(), 'old source retained'
+        lifecycle.installed(run('upgrade-A-to-B','dpkg','-i',str(package)), successor, successor_deb)
         assert not Path('/var/lib/dkms',PACKAGE,VERSION).exists(), 'old DKMS retained'
         assert not Path('/usr/share',PACKAGE,VERSION).exists(), 'old versioned schema retained'
         run('preflight-packaging-revision','python3','-I',str(revision_source/'scripts/package_preflight.py'),
             'unpack','--package',str(revision_package))
-        lifecycle.DEBIAN=debian_version(successor,str(int(revision)+1))
-        lifecycle.installed(run('upgrade-packaging-revision','dpkg','-i',str(revision_package)))
+        revised_deb = debian_version(successor, str(int(revision)+1))
+        lifecycle.installed(run('upgrade-packaging-revision','dpkg','-i',str(revision_package)), successor, revised_deb)
         run('refuse-downgrade','python3','-I',str(sources[VERSION]/'scripts/package_preflight.py'),
             'unpack','--package',str(packages[VERSION]),expected=1)
-        lifecycle.installed(lifecycle.snapshot())
+        lifecycle.installed(lifecycle.snapshot(), successor, revised_deb)
         run('remove-B','dpkg','--remove',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot())
+        lifecycle.absent(lifecycle.snapshot(), revised_deb)
         run('purge-B','dpkg','--purge',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot())
-        lifecycle.DEBIAN=debian_version(successor,revision)
+        lifecycle.absent(lifecycle.snapshot(), None)
         preflight(VERSION)
-        run('reinstall-A','dpkg','-i',str(packages[VERSION]))
+        lifecycle.installed(run('reinstall-A','dpkg','-i',str(packages[VERSION])))
         preflight(successor)
         Path('/tmp/lifecycle-fault').write_text('build')
         run('interrupted-upgrade','dpkg','-i',str(package),expected=1)
         Path('/tmp/lifecycle-fault').unlink(missing_ok=True)
-        lifecycle.installed(run('retry-upgrade-configure','dpkg','--configure',PACKAGE))
+        lifecycle.installed(run('retry-upgrade-configure','dpkg','--configure',PACKAGE), successor, successor_deb)
         run('final-remove','dpkg','--remove',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot())
+        lifecycle.absent(lifecycle.snapshot(), successor_deb)
         run('final-purge','dpkg','--purge',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot())
+        lifecycle.absent(lifecycle.snapshot(), None)
         result={'status':'PASS','versions':list(versions),'steps':lifecycle.STEPS,
                 'hardwareQualification':False,'rfQualification':False}
         (output/'upgrade-result.json').write_text(json.dumps(result,indent=2)+'\n')

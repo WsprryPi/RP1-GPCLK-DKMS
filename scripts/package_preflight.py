@@ -71,6 +71,13 @@ def classify(model, compatibles):
     raise ValueError('unrecognized or conflicting Raspberry Pi target: '+model)
 
 
+def dt_strings(data):
+    values = data.split(b'\0')
+    if values.pop() or not values or not all(values):
+        raise ValueError('malformed device-tree string list')
+    return values
+
+
 def policy(root, regular):
     # The image builder explicitly marks an offline transaction. Never consume
     # a build host device tree as the image's hardware identity.
@@ -78,9 +85,8 @@ def policy(root, regular):
     if os.environ.get('SYSTEMD_OFFLINE') == '1':
         return 'deferred'
     tree = root/'sys/firmware/devicetree/base'
-    model = (tree/'model').read_bytes().rstrip(b'\0').decode()
-    compatible = (tree/'compatible').read_bytes().rstrip(b'\0').decode().split('\0')
-    target = classify(model, compatible)
+    model, = dt_strings((tree/'model').read_bytes())
+    target = classify(model.decode(), [v.decode() for v in dt_strings((tree/'compatible').read_bytes())])
     optout = root/'etc/rp1-gpclk-dkms/disable-dkms'
     if os.path.lexists(optout):
         if policy_bytes(root, optout, regular).strip() not in (b'', b'1'):
@@ -645,6 +651,7 @@ def verify_route(root, number, admin):
             name = node.name.partition('@')[0].lower()
             identities = compatible.lower().split(b'\0')
             if pin and b'raspberrypi,rp1-gpio' in identities:
+                dt_strings(compatible)
                 if 'status' not in files or (node/'status').read_bytes() in (b'ok\0', b'okay\0'):
                     if provider is not None:
                         raise ValueError('ambiguous RP1 GPIO provider')
