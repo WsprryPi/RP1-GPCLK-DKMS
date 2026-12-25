@@ -29,6 +29,7 @@ sys.path.insert(0, '/source/tools')
 from lifecycle_results import (context, decode, envelope, input_identity,
                                source_identity)
 from lifecycle_process import owned_process, run_owned
+from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, check_admission, state_is
 from lifecycle_metadata import metadata, module_stamp
 from package_preflight import module_elf
 from release_contract import inventory, package_members
@@ -142,6 +143,7 @@ def run(stage, command, expected=0):
 def neutral():
     require(not Path('/tmp/forbidden-calls').exists(), 'forbidden command called')
     require(Path('/boot/firmware/config.txt').read_bytes() == b'# administrator configuration\n', 'boot config changed')
+    require(not any(Path('/boot').rglob('rp1-gpclk*.dtbo')), 'unexpected boot overlay copy')
     require(Path('/boot/firmware/overlays/foreign.dtbo').read_bytes() == b'foreign overlay', 'foreign overlay changed')
     require(Path('/var/lib/dkms/unrelated/7/source').is_symlink(), 'unrelated DKMS registration lost')
     require(Path('/etc/systemd/system/foreign.service').read_bytes() == b'# administrator unit\n', 'foreign service file changed')
@@ -648,22 +650,34 @@ def signature_failure():
     absent(run('purge', ['dpkg', '--purge', PACKAGE]))
 
 
-def predecessor():
+def predecessor(digest):
     # Both inputs use the current passive package contract at synthetic versions.
     state = run('version-fixture-install', ['dpkg', '-i', OLD])
-    require(state['packageManager'] == 'ii  ' + FIXTURE['debianVersion'], 'synthetic version is not configured')
-    require(len(state['modules']) == 2 * len(KERNELS) and all(m['version'] == FIXTURE['version'] for m in state['modules']),
-            'synthetic version module profile differs')
-    neutral()
-    installed(run('passive-version-upgrade', ['dpkg', '-i', DEB]))
+    require(state_is('version-fixture', {}, state), 'synthetic version is not configured')
+    # The read-only candidate mount may belong to the host user.
+    INCOMING.mkdir(mode=0o700)
+    shutil.copyfile(DEB, ARCHIVE)
+    require(sha(ARCHIVE) == digest, 'candidate changed before extraction')
+    run('extract-incoming-upgrade', ['dpkg-deb', '-x', ARCHIVE, INCOMING/'root'])
+    check_admission(STEPS[-1], state)
+    foreign = Path('/usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
+    with foreign.open('xb') as stream:
+        stream.write(b'preserve')
+    run('refuse-incoming-upgrade', GUARD, 1)
+    check_admission(STEPS[-1], state)
+    require(foreign.read_bytes() == b'preserve', 'foreign overlay changed')
+    foreign.unlink()
+    run('admit-incoming-upgrade', GUARD)
+    check_admission(STEPS[-1], state)
+    require(sha(ARCHIVE) == digest, 'admitted package changed')
+    installed(run('passive-version-upgrade', ['dpkg', '-i', ARCHIVE]))
     require(raw(['dpkg-deb', '-e', str(OLD), '/tmp/old-control']).returncode == 0, 'version control extraction failed')
     run('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], 1)
     absent(run('rollback-remove-successor', ['dpkg', '--purge', PACKAGE]))
     Path('/tmp/lifecycle-fault').write_text('build')
     run('failed-rollback', ['dpkg', '-i', OLD], 1)
     state = run('retry-exact-rollback-configure', ['dpkg', '--configure', PACKAGE])
-    require(state['packageManager'] == 'ii  ' + FIXTURE['debianVersion'] and len(state['modules']) == 2 * len(KERNELS),
-            'synthetic version rollback retry did not converge')
+    require(state_is('version-fixture', {}, state), 'synthetic version rollback retry did not converge')
     Path('/tmp/lifecycle-fault').write_text('remove')
     state = run('failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 1)
     require(len(state['modules']) == 2 * len(KERNELS), 'failed removal lost modules')
@@ -672,7 +686,7 @@ def predecessor():
     absent(run('purge', ['dpkg', '--purge', PACKAGE]))
 
 
-def main():
+def main(digest):
     setup()
     scenario = sys.argv[1]
     if scenario.startswith('fault-'):
@@ -686,7 +700,7 @@ def main():
          'header-profiles': header_profiles,
          'dependency-recovery': dependency_recovery,
          'missing-headers': missing_headers, 'compression-signing': compression_signing,
-         'predecessor': predecessor}[scenario]()
+         'predecessor': lambda: predecessor(digest)}[scenario]()
     neutral()
 
 
@@ -700,7 +714,7 @@ if __name__ == '__main__':
             Path('/candidate'), Path('/predecessor'), supplied['identity']['imageId'],
             source_identity(Path('/source'))))
         require(supplied == expected, 'container input identity differs')
-        main()
+        main(expected['identity']['candidatePackageSha256'])
         require(input_identity(Path('/candidate'), Path('/predecessor'),
                 supplied['identity']['imageId'], source_identity(Path('/source')))
                 == expected['identity'], 'inputs changed during scenario')

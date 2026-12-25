@@ -10,7 +10,8 @@ A change between controller readbacks causes a nonzero exit.
 Status and selection cross-check controller readback against the active
 route parameter, live device tree and root-only device identities. A selected
 route requires one enabled node with the expected name, route and pin plus
-the clock device. Neutral requires both absent. These observations do not
+the clock device and all five pin settings for that GPIO. Neutral requires
+no endpoint, clock device or leftover route pin settings. These observations do not
 reserve a route. Verify the clock interface on the actual client descriptor.
 
 `outputInhibited` equal to `Y` blocks submission. `N` alone never authorizes

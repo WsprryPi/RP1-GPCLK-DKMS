@@ -3,6 +3,8 @@
 """Exercise the installed interfaces with a fake sysfs and ioctl boundary."""
 from pathlib import Path
 import os
+import re
+import shutil
 import stat
 import sys
 from types import SimpleNamespace
@@ -15,6 +17,11 @@ sys.path.insert(0, str(ROOT/'scripts'))
 import package_preflight as guard
 import rp1_route as route
 from version_identity import VERSION
+
+
+def pin_nodes(pin):
+    overlay = (ROOT/f'overlays/rp1-gpclk-{pin}.dts').read_text()
+    return re.findall(r': (rp1-gpclk-gpio[^ ]+) [{]', overlay)
 
 
 class Tests(unittest.TestCase):
@@ -72,6 +79,8 @@ class Tests(unittest.TestCase):
         self.put('sys/module/rp1_route_controller/parameters/active_route', str(number).encode())
         tree = self.root/'sys/firmware/devicetree/base'
         tree.mkdir(parents=True, exist_ok=True)
+        if (tree/'gpio').exists():
+            shutil.rmtree(tree/'gpio')
         for node in tree.glob('*/compatible'):
             for member in node.parent.iterdir():
                 member.unlink()
@@ -84,6 +93,9 @@ class Tests(unittest.TestCase):
         if number:
             self.device('rp1-gpclk', 98)
             pin = ('', 'gpio4', 'gpio20')[number]
+            self.put(tree/'gpio/compatible', b'raspberrypi,rp1-gpio\0')
+            for name in pin_nodes(pin):
+                self.put(tree/'gpio'/name/'pins', pin.encode()+b'\0')
             node = tree/('rp1-gpclk-dkms-'+pin)
             self.put(node/'compatible', b'wsprrypi,rp1-gpclk-dkms-v1\0')
             self.put(node/'wsprrypi,pin', (4 if number == 1 else 20).to_bytes(4, 'big'))
@@ -212,6 +224,79 @@ class Tests(unittest.TestCase):
             (identity/'dev').unlink()
             identity.rmdir()
         self.admission('remove')
+
+    def test_reserved_nodes(self):
+        tree = self.root/'sys/firmware/devicetree/base/gpio'
+        names = pin_nodes('gpio4') + pin_nodes('gpio20')
+        controller = (ROOT/'controller/main.c').read_text()
+        self.assertEqual(len(names), 10)
+        self.assertCountEqual(names, re.findall(r'"(rp1-gpclk-gpio[^"]+)"', controller))
+        for loaded in (True, False):
+            if not loaded:
+                shutil.rmtree(self.root/'sys/module')
+                shutil.rmtree(self.root/'sys/class')
+                (self.root/'dev/rp1-route-admin').unlink()
+                self.admission('configure')
+            for name in names + [names[0]+'@0', names[1].upper(), 'rp1-gpclk-dkms-gpio20@1']:
+                with self.subTest(name=name, loaded=loaded):
+                    self.put(tree/name/'pins', name.split('-')[2].encode()+b'\0')
+                    if loaded:
+                        self.refused()
+                        for action in ('gpio4', 'gpio20'):
+                            with self.assertRaises(ValueError):
+                                route.run(action, self.root)
+                        self.assertEqual(self.gen, 0)
+                    else:
+                        with self.assertRaises(ValueError):
+                            self.admission('configure')
+                    shutil.rmtree(tree/name)
+
+    def test_selected_provider(self):
+        for number in (1, 2):
+            tree = self.live(number).parent
+            gpio = tree/'gpio'
+            status = self.put(gpio/'status', b'disabled\0')
+            self.refused()
+            status.write_bytes(b'okay\0')
+            duplicate = self.put(tree/'duplicate/compatible', b'raspberrypi,rp1-gpio\0')
+            self.refused()
+            duplicate.unlink()
+            gpio.rename(tree/'duplicate/gpio')
+            self.refused()
+            (tree/'duplicate/gpio').rename(gpio)
+            self.admission()
+            (gpio/'compatible').write_bytes(b'other\0')
+            self.refused()
+            self.assertEqual(route.run('remove', self.root)['route'], 0)
+
+    def test_selected_pinctrl(self):
+        tree = self.root/'sys/firmware/devicetree/base'
+        for number, pin, other in ((1, 'gpio4', 'gpio20'), (2, 'gpio20', 'gpio4')):
+            self.live(number)
+            alias = self.put(tree/'alias/compatible', b'other\0WsprryPi,rp1-gpclk-dkms-v1\0')
+            self.refused()
+            alias.unlink()
+            for name in pin_nodes(pin):
+                node = tree/'gpio'/name
+                status = self.put(node/'status', b'disabled\0')
+                self.refused()
+                status.unlink()
+                node.rename(tree/name)
+                self.refused()
+                node.mkdir()
+                self.put(node/'pins', pin.encode()+b'\0')
+                self.refused()
+                shutil.rmtree(tree/name)
+                (node/'pins').write_bytes(other.encode()+b'\0')
+                self.refused()
+                (node/'pins').write_bytes(pin.encode()+b'\0')
+                shutil.rmtree(node)
+                self.refused()
+                self.put(node/'pins', pin.encode()+b'\0')
+            self.admission()
+            self.put(tree/'gpio'/pin_nodes(other)[0]/'pins', other.encode()+b'\0')
+            self.refused()
+            self.assertEqual(route.run('remove', self.root)['route'], 0)
 
     def test_route_conflict_before_apply(self):
         self.put('sys/module/rp1_route_controller/parameters/active_route', b'2')

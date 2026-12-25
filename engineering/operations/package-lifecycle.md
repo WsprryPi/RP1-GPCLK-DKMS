@@ -12,7 +12,12 @@ not a target or application qualification record.
 The maintained [synthetic version fixture](../../release/lifecycle-version-fixture-v1.json)
 uses current passive packaging and both modules at a test-only version. It
 exercises normal upgrades, removal, rollback, and retry in restricted containers.
-It supplies no published predecessor identity or historical qualification.
+Before changing versions the runner checks its private copy against the
+original candidate digest and records extraction before running the helper.
+Its unpack guard must refuse a foreign overlay without changing the installed
+package, DKMS registrations or module hashes. After fixture cleanup the same
+guard must permit an upgrade of the same archive before dpkg runs.
+The fixture supplies no published predecessor identity or historical qualification.
 The package owns the versioned source, guards, route tool, overlays, boot
 unit and generator. Native DKMS owns the two modules and build caches.
 Verify installed file ownership, integrity and signatures. Preserve administrator

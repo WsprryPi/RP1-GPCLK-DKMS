@@ -633,27 +633,44 @@ def verify_route(root, number, admin):
         raise error
 
     pin = (0, 4, 20)[number or 0]
-    found = False
+    states = ('safe', 'active', 'active-4ma', 'active-8ma', 'active-12ma')
+    reserved = {f'rp1-gpclk-gpio{gpio}-{state}': gpio for gpio in (4, 20) for state in states}
+    remaining = {name for name, gpio in reserved.items() if gpio == pin}
+    provider = endpoint = None
     if number is not None or present(tree):
         for directory, _, files in os.walk(tree, onerror=fail):
             node = Path(directory)
             compatible = (node/'compatible').read_bytes() if 'compatible' in files else b''
-            if (node.name not in ('rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20') and
-                    b'wsprrypi,rp1-gpclk-dkms-v1' not in compatible.split(b'\0')):
+            # OF matches names without the unit address, including disabled nodes.
+            name = node.name.partition('@')[0].lower()
+            identities = compatible.lower().split(b'\0')
+            if pin and b'raspberrypi,rp1-gpio' in identities:
+                if 'status' not in files or (node/'status').read_bytes() in (b'ok\0', b'okay\0'):
+                    if provider is not None:
+                        raise ValueError('ambiguous RP1 GPIO provider')
+                    provider = node
+            if name in reserved:
+                if (node.name not in remaining or node.parent != provider
+                        or ('status' in files and (node/'status').read_bytes() not in (b'ok\0', b'okay\0'))
+                        or (node/'pins').read_bytes() != f'gpio{pin}\0'.encode()):
+                    raise ValueError('unexpected route pinctrl node')
+                remaining.remove(name)
+            if (name not in ('rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20') and
+                    b'wsprrypi,rp1-gpclk-dkms-v1' not in identities):
                 continue
-            if (found or not pin or node.name != f'rp1-gpclk-dkms-gpio{pin}' or
+            if (endpoint or not pin or node.name != f'rp1-gpclk-dkms-gpio{pin}' or
                     compatible != b'wsprrypi,rp1-gpclk-dkms-v1\0' or
                     (node/'wsprrypi,route').read_bytes() != number.to_bytes(4, 'big') or
                     (node/'wsprrypi,pin').read_bytes() != pin.to_bytes(4, 'big') or
                     (node/'status').read_bytes() != b'okay\0'):
                 raise ValueError('controller and live route disagree')
-            found = True
+            endpoint = node
     if not pin:
         if present(root/'dev/rp1-gpclk') or present(root/'sys/class/misc/rp1-gpclk'):
             raise ValueError('unexpected clock endpoint')
         return
-    if not found:
-        raise ValueError('missing live route')
+    if not endpoint or remaining or provider.parent != endpoint.parent:
+        raise ValueError('incomplete live route')
     if verify_device(root, 'rp1-gpclk') == admin:
         raise ValueError('clock and administration devices coincide')
 

@@ -17,7 +17,10 @@ preference is involved. See [controller lifetime](runtime-controller.md).
 
 Status and selection require agreement with active_route, the unique enabled
 DT endpoint name, route and pin, and clock device presence. Neutral requires
-no route node or clock device. APPLY checks neutral state before mutation.
+no route node, reserved pinctrl child or clock device. Each selected route
+requires exactly its five named pinctrl states with matching pins under
+the unique enabled RP1 GPIO provider on the endpoint’s bus. The kernel
+validates the referenced resources. APPLY checks neutral state before mutation.
 Status and selection reread the controller after inspection to reject session
 or generation changes. The snapshot cannot reserve future state.
 Package inspection checks devices without opening them.

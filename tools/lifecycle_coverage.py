@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Attribute matrix obligations to completed stages and independent state rules."""
 import json
+import re
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
-from version_identity import VERSION, DEBIAN, expand
-from lifecycle_results import require, SCENARIOS
+from version_identity import VERSION, DEBIAN, DEB, expand
+from lifecycle_results import decode, require, SCENARIOS
 
 # Multiple obligations may share a transition; this does not count as independent
 # fault executions. Every listed stage must occur, with its matrix exit status.
@@ -26,7 +27,7 @@ ROWS = '''
 14 foreign-state refuse-duplicate-module
 15 missing-headers refuse-missing-headers
 16 foreign-state refuse-unknown-hook
-17 predecessor passive-version-upgrade
+17 predecessor extract-incoming-upgrade refuse-incoming-upgrade admit-incoming-upgrade passive-version-upgrade
 18 predecessor successor-clean-install
 19 predecessor refuse-direct-downgrade-before-dpkg
 20 multi-kernel one-kernel-purge
@@ -188,6 +189,44 @@ def command_is(case_id, step):
         prefix = ['dpkg', '-i']
     return step['command'][:len(prefix)] == prefix
 
+INCOMING = Path('/tmp/incoming')
+ARCHIVE = INCOMING/DEB
+GUARD = ['python3', '-I', str(INCOMING/'root/usr/libexec/rp1-gpclk-dkms/package_preflight.py'),
+         'unpack', '--package', str(ARCHIVE)]
+
+
+def check_upgrade_build(state):
+    paths = {f'/lib/modules/{kernel}/updates/dkms/{module}.ko'
+             for kernel in KERNELS for module in ('rp1_gpclk_dkms', 'rp1_route_controller')}
+    require(state.get('dkmsExit') == state.get('packageQueryExit') == 0
+            and len(state['modules']) == len(paths)
+            and {re.sub(r'\.(?:gz|xz|zst)$', '', m.get('path', '')) for m in state['modules']} == paths
+            and all(re.fullmatch('[a-f0-9]{64}', m.get('installedFileSha256', ''))
+                    for m in state['modules']), 'missing upgrade disk evidence')
+
+
+def check_admission(step, predecessor):
+    require(step['before'] == step['after'] == predecessor and state_is('version-fixture', {}, predecessor),
+            'admission changed the predecessor')
+    check_upgrade_build(predecessor)
+    if step['stage'] == 'extract-incoming-upgrade':
+        require(step['command'] == ['dpkg-deb', '-x', str(ARCHIVE), str(INCOMING/'root')]
+                and step['exitStatus'] == 0, 'wrong incoming extraction')
+        return
+    refused = step['stage'] == 'refuse-incoming-upgrade'
+    require(step['command'] == GUARD and step['exitStatus'] == int(refused),
+            'wrong incoming guard or exit')
+    expected = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
+    if refused:
+        expected.update(status='refused',
+                        error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
+    else:
+        expected.update(status='permitted', transition='upgrade', routeSelected=False)
+    report = decode(step['diagnosticTail'])
+    require(report == expected and report['executionAuthorized'] is False
+            and report.get('routeSelected', False) is False, 'unexpected upgrade admission report')
+
+
 def attribute(value):
     cases = catalog()
     scenario, steps = value['scenario'], value['steps']
@@ -202,6 +241,18 @@ def attribute(value):
             count = 2 if case_id == '61' else 1
             require(len(matched) == count, 'missing/duplicate obligation stage: '+case_id+' '+stage)
             for index, step in matched:
+                if case_id == '17':
+                    require(index == len(indices)+1 and steps[0]['stage'] == 'version-fixture-install'
+                            and steps[0]['command'] == ['dpkg', '-i', '/predecessor/rp1-gpclk-dkms_' +
+                                                       fixture_identity()['debianVersion'] + '_all.deb']
+                            and steps[0]['exitStatus'] == 0 and step['before'] == steps[0]['after'],
+                            'upgrade sequence or predecessor differs')
+                    if stage != 'passive-version-upgrade':
+                        check_admission(step, steps[0]['after'])
+                        indices.append(index)
+                        continue
+                    check_upgrade_build(step['after'])
+                    require(step['command'] == ['dpkg', '-i', str(ARCHIVE)], 'wrong admitted archive')
                 require(starting_context(case_id, step), 'obligation starting context differs: '+case_id)
                 require(command_is(case_id, step), 'obligation command differs: '+case_id)
                 require(step['exitStatus'] == case['exitStatus'], 'obligation exit differs: '+case_id)

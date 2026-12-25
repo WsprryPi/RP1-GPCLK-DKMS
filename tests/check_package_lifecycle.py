@@ -693,6 +693,63 @@ class MetadataTests(unittest.TestCase):
 
 
 class CoverageTests(unittest.TestCase):
+    def test_upgrade_admission(self):
+        import copy
+        def installed(version, debian):
+            return dict(packageManager='ii  '+debian, packageQueryExit=0, dkmsExit=0,
+                        modules=[dict(version=version, installedFileSha256='a'*64,
+                                      path=f'/lib/modules/{kernel}/updates/dkms/{module}.ko')
+                                 for kernel in coverage.KERNELS for module in ('rp1_gpclk_dkms', 'rp1_route_controller')],
+                        dkms='a: installed\nb: installed')
+        fixture = coverage.fixture_identity()
+        old = installed(fixture['version'], fixture['debianVersion'])
+        new = installed(VERSION, DEBIAN)
+        absent = dict(modules=[], dkms='', sourceTrees=[])
+        report = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
+        refusal = dict(report, status='refused',
+                       error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
+        permit = dict(report, status='permitted', transition='upgrade', routeSelected=False)
+        steps = [
+            dict(stage='version-fixture-install', exitStatus=0, after=old,
+                 command=['dpkg', '-i', '/predecessor/rp1-gpclk-dkms_'+fixture['debianVersion']+'_all.deb']),
+            dict(stage='extract-incoming-upgrade', before=old, after=old, exitStatus=0,
+                 command=['dpkg-deb', '-x', str(coverage.ARCHIVE), str(coverage.INCOMING/'root')]),
+            dict(stage='refuse-incoming-upgrade', command=coverage.GUARD, exitStatus=1,
+                 before=old, after=old, diagnosticTail=json.dumps(refusal)),
+            dict(stage='admit-incoming-upgrade', command=coverage.GUARD, exitStatus=0,
+                 before=old, after=old, diagnosticTail=json.dumps(permit)),
+            dict(stage='passive-version-upgrade', command=['dpkg', '-i', str(coverage.ARCHIVE)],
+                 exitStatus=0, before=old, after=new),
+            dict(stage='purge', exitStatus=0, before=new, after=absent)]
+        def assess(sequence):
+            with patch.dict(coverage.RULES, {'17': coverage.RULES['17']}, clear=True), \
+                    patch.object(coverage, 'catalog', return_value=cases):
+                return coverage.attribute(dict(scenario='predecessor', steps=sequence))[0]['stepIndices']
+        cases = coverage.catalog()
+        self.assertEqual(assess(steps), [1, 2, 3, 4])
+        old['modules'][0]['path'] += '.xz'
+        self.assertEqual(assess(steps), [1, 2, 3, 4])
+        for i in range(1, 5):
+            for sequence in (steps[:i]+steps[i+1:], steps[:i]+steps[i-1:i]+steps[i:],
+                             steps[:i-1]+[steps[i], steps[i-1]]+steps[i+1:]):
+                with self.assertRaises(ValueError):
+                    assess(sequence)
+        for key in ('path', 'installedFileSha256'):
+            sequence = copy.deepcopy(steps)
+            del sequence[0]['after']['modules'][0][key]
+            with self.assertRaises(ValueError):
+                assess(sequence)
+        for index, change in ((0, dict(command=['true'])), (1, dict(command=['true'])), (1, dict(exitStatus=1)),
+                              (2, dict(after=absent)), (2, dict(exitStatus=0)), (2, dict(diagnosticTail='{}')),
+                              (3, dict(command=['true'])), (3, dict(exitStatus=1)), (3, dict(after=new)),
+                              (3, dict(diagnosticTail=json.dumps(dict(permit, transition='same')))),
+                              (3, dict(diagnosticTail=json.dumps(dict(permit, error='conflict')))),
+                              (4, dict(command=['dpkg', '-i', 'other'])), (4, dict(before=new))):
+            sequence = copy.deepcopy(steps)
+            sequence[index].update(change)
+            with self.assertRaises(ValueError):
+                assess(sequence)
+
     def test_independent_preinstall_vector_and_adversaries(self):
         import copy
         absent = {'packageManager': '', 'modules': [], 'dkms': '', 'sourceTrees': [],

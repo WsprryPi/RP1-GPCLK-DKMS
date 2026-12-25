@@ -113,7 +113,7 @@
       "dkms": "attributable predecessor build prefix",
       "modulesByKernel": "bounded predecessor prefix; no successor modules",
       "sourceTree": "exact selected predecessor source",
-      "overlays": "inactive /usr/lib payload; predecessor boot copies await successful configure",
+      "overlays": "inactive predecessor payload under /usr/lib",
       "routeRuntime": "absent",
       "services": "unchanged; no lifecycle calls",
       "bootConfiguration": "unchanged",
@@ -547,7 +547,7 @@
     {
       "id": "17",
       "startingState": "authoritative-inactive-2.0.0-0",
-      "operation": "upgrade-current-passive-version-fixture",
+      "operation": "refuse-foreign-overlay-then-admit-and-upgrade-current-passive-version-fixture",
       "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
