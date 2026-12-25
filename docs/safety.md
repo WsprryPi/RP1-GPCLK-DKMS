@@ -11,7 +11,7 @@ Software installation and a healthy status report do not qualify that RF path.
 
 - Confirm that you are authorized to transmit on the intended frequency and
   mode, and follow local amateur radio requirements.
-- Check the band, mode, and hardware limits in your WsprryPi version's manual.
+- Check the band, mode, and hardware limits in your client manual.
 - Use appropriate filtering, isolation, loading, and attenuation for the actual
   equipment. Protect receivers and test instruments from excessive input.
 - Verify the physical header connection against the selected GPIO number.
@@ -30,7 +30,7 @@ assume its connector positions match the standard header. Selecting a route
 does not move a cable attached to the other.
 
 Turn [scheduled transmission off and finish or cancel active work](getting-started.md#make-the-transmitter-idle)
-before changing a route. A browser disconnect is not an emergency stop, and
+before changing a route. A client disconnect is not an emergency stop, and
 turning the scheduling switch off alone does not cancel committed work.
 
 ## Stop when state is uncertain

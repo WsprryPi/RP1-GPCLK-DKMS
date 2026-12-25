@@ -53,7 +53,7 @@ def snapshot(destination):
     destination.mkdir()
     names = c.git(ROOT, 'ls-files', '-c', '-o', '--exclude-standard', '-z').decode().split('\0')
     for name in names:
-        if not name:
+        if not name or not (ROOT/name).exists():
             continue
         path = destination/name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,12 +229,9 @@ class FormatTests(unittest.TestCase):
         for name, needle, replacement in (
             ('debian/rules', b'python3 scripts/version_identity.py version', b'false'),
             ('debian/changelog', b'@DEBIAN_VERSION@', b'wrong'),
-            ('release/wsprrypi-consumer-contract.json', b'WsprryPi/RP1-GPCLK-DKMS', b'foreign/repository'),
-            ('release/wsprrypi-consumer-contract.json', b'1334244961', b'1334244962'),
             ('dkms.conf', b'#MODULE_VERSION#', b'wrong'),
             ('include/rp1_gpclk/version.h', VERSION.encode(), b'invalid'),
             ('include/rp1_gpclk/compatibility.h', b'RP1_GPCLK_COMPATIBILITY_VERSION RP1_GPCLK_MODULE_VERSION', b'broken'),
-            ('scripts/runtime_binding.py', b'from version_identity import VERSION as PRODUCT_VERSION, COMPATIBILITY', b'broken'),
             ('include/uapi/linux/rp1_gpclk.h', b'#define', b'#define @VERSION@'),
         ):
             changed = dict(files)
@@ -292,9 +289,6 @@ class LinuxTests(unittest.TestCase):
             self.assertEqual(capability['bootDtboSha256'], metadata['routes'][route]['dtboSha256'])
             self.assertRegex(capability['runtimeDtboSha256'], r'^[0-9a-f]{64}$')
             self.assertNotEqual(capability['bootDtboSha256'], capability['runtimeDtboSha256'])
-        contract = expand(json.loads((self.source/'release/wsprrypi-consumer-contract.json').read_text()))
-        self.assertEqual(set(manifest), set(contract['manifestKeys']))
-        self.assertEqual(manifest['releaseChannel'], contract['stableChannel'])
         self.assertEqual(manifest['releaseTag'], ('v' + VERSION + ''))
         self.assertFalse(c.read_json((self.candidate/c.METADATA).read_bytes())['published'])
         self.assertEqual({p.name for p in self.candidate.iterdir()}, c.ASSETS)
@@ -445,23 +439,6 @@ class LinuxTests(unittest.TestCase):
                 with self.assertRaises((ValueError, self.validator.__globals__['jsonschema'].ValidationError)):
                     self.validator(candidate, self.commit)
 
-    def test_first_install_asset_binds_source_even_after_rehash(self):
-        helper = self.candidate/c.FIRST_INSTALL
-        self.assertEqual(helper.read_bytes(), (self.source/'scripts'/c.FIRST_INSTALL).read_bytes())
-        metadata = c.read_json((self.candidate/c.METADATA).read_bytes())
-        self.assertIn(c.FIRST_INSTALL, metadata['consumerContract']['requiredAssets'])
-        usage = c.command([_identity_sys.executable, '-IB', str(helper), '--help'])
-        self.assertIn(b'{admit,accept}', usage)
-        with tempfile.TemporaryDirectory(dir=self.base) as tmp:
-            destination = Path(tmp)/'changed'
-            shutil.copytree(self.candidate, destination)
-            forged = helper.read_bytes() + b'\n# substituted\n'
-            (destination/c.FIRST_INSTALL).write_bytes(forged)
-            metadata['aptFirstInstall']['sha256'] = c.sha(forged)
-            (destination/c.METADATA).write_bytes(c.canonical(metadata)+b'\n')
-            (destination/'SHA256SUMS').write_bytes(c.checksum_bytes(destination))
-            with self.assertRaisesRegex(ValueError, 'first-install asset'):
-                self.validator(destination, self.commit)
 
     def test_artifact_and_metadata_adversaries(self):
         def changed(name, mutation):
@@ -503,12 +480,8 @@ class LinuxTests(unittest.TestCase):
             lambda v: v['signing'].update(privateKeyIncluded=True),
             lambda v: v['routes']['gpio4'].update(dtboSha256=v['routes']['gpio20']['dtboSha256']),
             lambda v: v['routes']['gpio20'].update(compatibilityId='v0.9.0-rp1-gpio20'),
-            lambda v: v['aptFirstInstall'].update(filename='other.py'),
-            lambda v: v['aptFirstInstall'].update(sha256='0'*64),
-            lambda v: v['runtime'].update(binding='rp1-gpclk-runtime-binding-v2'),
             lambda v: v['modules'][1].update(name='rp1_gpclk_dkms'),
             lambda v: v['modules'][0].update(installedFileSha256='0'*64),
-            lambda v: v['consumerContract'].update(stableChannel='candidate'),
         ):
             with self.subTest(provenance=mutation):
                 changed(c.METADATA, mutation)

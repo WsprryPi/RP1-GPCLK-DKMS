@@ -139,7 +139,6 @@ class Tests(unittest.TestCase):
     def test_runtime_development_and_application_ownership_refusal(self):
         root = self.root
         for name in (
-            'var/lib/wsprrypi/rp1-gpclk-dkms-installation.json',
             'var/lib/rp1-gpclk-dkms/update-application.json',
             'etc/rp1-gpclk-dkms/development/record.json',
             'usr/lib/rp1-gpclk-dkms/runtime_activation.py',

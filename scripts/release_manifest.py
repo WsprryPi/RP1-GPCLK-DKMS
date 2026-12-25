@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Canonical candidate metadata, derived from actual package bytes."""
-from version_identity import REPOSITORY, REPOSITORY_ID, expand, require_supported_product
+from version_identity import REPOSITORY, require_supported_product
 from datetime import datetime, timezone
 import re
 from release_contract import (BEHAVIOR, COMPATIBILITY, DEB, DEBIAN,
-    FIRST_INSTALL, MANIFEST, METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, canonical,
+    MANIFEST, METADATA, MODULES, PACKAGE, RESULT, SOURCE, VERSION, canonical,
     command, inventory, package_members, read_json, require, sha, tools)
 
 
@@ -23,8 +23,6 @@ def validate_source(files):
         ('debian/rules', 'python3 scripts/version_identity.py version'),
         ('debian/changelog', '(@DEBIAN_VERSION@) UNRELEASED;'),
         ('include/rp1_gpclk/compatibility.h', '#define RP1_GPCLK_COMPATIBILITY_VERSION RP1_GPCLK_MODULE_VERSION'),
-        ('scripts/runtime_binding.py', 'from version_identity import VERSION as PRODUCT_VERSION, COMPATIBILITY'),
-        ('scripts/development_route_manager.py', 'value.get("renderedVersion")!=VERSION'),
         ('scripts/rp1-gpclk-diagnostics.py', 'from version_identity import VERSION')):
         require(token in text(name), 'derived version source mismatch: '+name)
     for route in ('gpio4', 'gpio20'):
@@ -33,14 +31,7 @@ def validate_source(files):
         overlay = text('overlays/rp1-gpclk-'+route+'.dts')
         require(f'pins = "{route}"' in overlay and f'rp1-gpclk-dkms-{route}' in overlay,
                 'overlay route substitution')
-    consumer = expand(read_json(files['release/wsprrypi-consumer-contract.json'][1]))
     require_supported_product(VERSION)
-    require(consumer.get('providerRepository') == REPOSITORY and
-            type(consumer.get('providerRepositoryId')) is int and
-            consumer['providerRepositoryId'] == REPOSITORY_ID,
-            'consumer provider authority differs')
-    require(consumer['requiredAssets'] == ['SHA256SUMS', MANIFEST, DEB, METADATA, FIRST_INSTALL],
-            'consumer required assets differ from current package identity')
     uapi = read_json(files['uapi-identity.json'][1])
     require(uapi['sha256'] == sha(files['include/uapi/linux/rp1_gpclk.h'][1]), 'canonical UAPI mismatch')
     dkms = text('dkms.conf')
@@ -64,7 +55,7 @@ def documents(files, commit, tree, timestamp, directory, release=False):
         'package': {'name': PACKAGE, 'filename': DEB, 'sha256': sha((directory/DEB).read_bytes())},
         'dkmsModule': PACKAGE, 'kernelModule': MODULES[0],
         'uapi': {'path': uapi_path, 'sha256': member_map[uapi_path]['sha256']},
-        'administrationProtocol': 'rp1-gpclk-route-manager', 'packageInventory': inv,
+        'administrationProtocol': 'rp1-route-admin', 'packageInventory': inv,
         'packageInventorySha256': sha(canonical(inv)), 'installationBehavior': BEHAVIOR,
         'releaseChannel': 'release'}
     routes = {}
@@ -101,15 +92,6 @@ def documents(files, commit, tree, timestamp, directory, release=False):
                        'sha256': sha(files['include/uapi/linux/'+name][1])}
                  for name in ('rp1_gpclk.h', 'rp1_route_admin.h')},
         'routes': routes,
-        'aptFirstInstall': {'filename': FIRST_INSTALL, 'sourcePath': 'scripts/'+FIRST_INSTALL,
-                            'sha256': sha(files['scripts/'+FIRST_INSTALL][1])},
-        'runtime': {'binding': 'rp1-gpclk-runtime-binding-v1',
-                    'readiness': 'rp1-gpclk-runtime-readiness-v1',
-                    'update': 'rp1-gpclk-runtime-update-v1',
-                    'tools': {name: sha(data) for name, (_, data) in files.items()
-                              if name.startswith('scripts/runtime_') and name.endswith('.py')},
-                    'schemas': {name: sha(data) for name, (_, data) in files.items()
-                                if name.startswith('schema/') and name.endswith('.json')}},
         'signing': {'package': 'unsigned', 'source': 'unsigned', 'privateKeyIncluded': False,
                     'targetModules': 'administrator-existing-identity-required-when-signing',
                     'trustEnrollment': 'separate-administrator-operation'},
@@ -117,8 +99,7 @@ def documents(files, commit, tree, timestamp, directory, release=False):
                   'umask': '0022', 'compression': 'gzip-mtime-zero-source;dpkg-gzip-level9-single-thread',
                   'tools': tools()},
         'qualification': {'hardware': False, 'rf': False, 'product': False,
-                          'wsprrypiAcceptance': False, 'lifecycle': False},
-        'consumerContract': expand(read_json(files['release/wsprrypi-consumer-contract.json'][1]))}
+                          'wsprrypiAcceptance': False, 'lifecycle': False}}
     compatibility = {'SPDX-License-Identifier': 'MIT', 'schemaVersion': 1,
         'manifestId': f'v{VERSION}-'+('' if release else 'candidate-')+commit,
         'generatedAt': datetime.fromtimestamp(timestamp, timezone.utc).isoformat().replace('+00:00', 'Z'),

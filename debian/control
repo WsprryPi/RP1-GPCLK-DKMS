@@ -16,9 +16,7 @@ Package: rp1-gpclk-dkms
 Architecture: all
 Pre-Depends: python3
 Depends:
- dkms (>= 3.0.10),
- dkms (<< 3.3),
- adduser,
+ dkms,
  debconf,
  make,
  gcc-aarch64-linux-gnu,
@@ -28,6 +26,5 @@ Depends:
  zstd,
  ${misc:Depends},
 Description: DKMS source for the Raspberry Pi RP1 GPCLK module
- Stock-kernel out-of-tree module providing bounded RP1 GPCLK0 control for
- WsprryPi. The package installs DKMS source and inactive GPIO4 and GPIO20
+ Stock-kernel out-of-tree module providing bounded RP1 GPCLK0 control. The package installs DKMS source and inactive GPIO4 and GPIO20
  device-tree overlays. It does not enable an overlay or load the module.

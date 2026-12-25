@@ -4,3 +4,4 @@
 set -eu
 mkdir -p "$1/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/rp1-gpclk-dkms-detect.service "$1/multi-user.target.wants/rp1-gpclk-dkms-detect.service"
+ln -sf /usr/lib/systemd/system/rp1-gpclk-boot.service "$1/multi-user.target.wants/rp1-gpclk-boot.service"

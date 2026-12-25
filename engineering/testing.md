@@ -304,34 +304,6 @@ signing/compression variants are explicitly recorded. Generated results remain
 outside the checkout. Source-development, package, target-loading, application
 and RF evidence remain distinct.
 
-## Process observation boundaries
-
-Inventory process checks synchronize on a real child readiness record before
-exercising the normal five-second timeout guard. They retain partial-I/O,
-output-limit, nonzero-exit, EOF-before-exit, cancellation, and descendant-held
-stdout cases. EOF is not an exit acknowledgement. Inventory owns its direct
-child only; a descriptor-holding descendant causes unknown observation and is
-separately released by its test fixture. Unresolved direct-child cleanup remains
-explicit alongside the original observation failure.
-
-The route client uses one 30-second monotonic transaction budget across connect,
-send, and all response reads. Partial replies do not renew it. A client timeout
-means state requires observation; it does not cancel server-side kernel work or
-prove restoration. Server lock, fixed-command, service-acknowledgement, boot,
-token, PID, and terminal readiness checks remain independent. The application
-acknowledgement loop and its final PID/service acceptance check retain their
-existing contract; a socket deadline does not replace those observations.
-
-Runtime bundle fixtures copy explicit inventory inputs and canonical overlay
-sources into temporary trees. Both real builders and embedded-overlay generation
-use that tree, including lazy generation calls. Determinism checks poison prior
-generated overlays and reject missing embedded overlay bytes before publication.
-Synthetic ELF note/provenance identities exercise bundle formats only; they do
-not establish real compiled module validity, signing, or target qualification.
-The fixture checks content/mode identities for checkout files, including ignored
-outputs, on successful and rejected builds. Bytecode is suppressed and bootstrap
-imports run outside the checkout.
-
 ## Oracle scope and overlay fixtures
 
 `check_route_uapi_contract.py` enforces source-shape, overlay-text, canonical
@@ -369,7 +341,7 @@ For driver or runtime compatibility changes, verify native ARM64 and native
 armhf userspace separately on stock 64-bit kernels. With explicit authorization,
 transmitter disconnected and transmission disabled, install the exact candidate,
 verify both module versions, establish GPIO4 through the owner, read the consumer
-snapshot through native Python and verify application readiness and quiescent
+snapshot through native Python and verify endpoint readiness and quiescent
 clock, GPIO and DMA. A neutral installation cannot prove active communication.
 The second architecture may use a clean installation. Follow the
 [release checklist](operations/release-checklist.md) for physical upgrade scope.

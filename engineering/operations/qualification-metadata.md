@@ -17,7 +17,7 @@ from old release tags or download historical release assets.
 ## Diagnostics
 
 `scripts/qualification_status.py` interprets explicit, verified local evidence
-and a separately supplied runtime-provider report. It does not collect target
+and a separately supplied historical managed report. This offline reader cannot attribute standalone operation. It does not collect target
 state, operate hardware, publish artifacts, or authorize output. Missing or
 mismatched evidence does not create a new provider enrollment or permission gate.
 Synthetic interpreter fixtures exercise attribution and refusal behavior; they

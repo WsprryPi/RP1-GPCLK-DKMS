@@ -167,7 +167,6 @@ execution is not operationally admitted (including output inhibition),
 `EUCLEAN` for latched cleanup failure, `ENODEV` for a dead provider and
 `EOPNOTSUPP` for an unknown ioctl. `EALREADY` can describe a terminal operation
 whose result is not the requested stopped outcome; inspect the retained reason.
-These errno values are not the runtime-provider CLI's classified exit codes.
 
 An error copying a submission response to userspace can occur after internal
 acceptance; the driver requests cancellation on that path. Do not infer that

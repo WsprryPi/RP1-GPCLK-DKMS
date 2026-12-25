@@ -63,7 +63,7 @@ the sole endpoint name, endpoint route property, and module-reported route
 agree. It records the size and SHA-256 of that node's compatible, register,
 clock, DMA, and pinctrl properties without interpreting phandles through a
 fixed path. These observations do not substitute for WsprryPi's requested and
-persisted route or for the route manager's configured and reconciled state.
+persisted route or for the route module's active overlay state.
 
 The diagnostic summary distinguishes healthy `Qualified`, healthy `Experimental`,
 build-compatible but live-disabled, unavailable, rejected, and indeterminate

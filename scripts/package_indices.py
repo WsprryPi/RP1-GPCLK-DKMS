@@ -8,11 +8,12 @@ indices from its success message. This helper never loads or unloads anything.
 import json
 from pathlib import Path
 import re
+import platform
 import subprocess
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from package_preflight import KERNEL, check, framework, kernel_configuration, module_elf
+from package_preflight import KERNEL, check, framework, kernel_configuration, module_elf, reboot_required
 from package_signatures import SignatureFailure, verify
 
 
@@ -61,9 +62,16 @@ def update(root=Path('/'), operation='configure'):
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1:] not in ([], ['remove']):
-            raise ValueError('expected no arguments or remove')
-        print(json.dumps(update(operation='remove' if sys.argv[1:] else 'configure')))
+        if sys.argv[1:] not in ([], ['remove'], ['upgrade']):
+            raise ValueError('expected configure by default, remove or upgrade')
+        print(json.dumps(update(operation=sys.argv[1] if sys.argv[1:] else 'configure')))
+        if not sys.argv[1:]:
+            try:
+                pending = reboot_required(Path('/'), platform.release())
+            except (ValueError, OSError):
+                pending = True
+            if pending:
+                print('RP1 reboot required. Verify both modules and boot settings afterwards.', file=sys.stderr)
     except IndexFailure as error:
         print(json.dumps({'contract': 'rp1-gpclk-package-indices-v1', 'status': 'failed',
                           'executionAuthorized': False,

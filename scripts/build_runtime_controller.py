@@ -38,6 +38,12 @@ def generate(destination):
         for start in range(0, len(data), 16):
             header.append('\t' + ', '.join(f'0x{x:02x}' for x in data[start:start+16]) + ',')
         header.append('};')
+    digest = hashlib.sha256(''.join(header).encode())
+    for pattern in ('Kbuild', 'src/*.c', 'controller/*.[ch]', 'include/**/*.h'):
+        for path in sorted(ROOT.glob(pattern)):
+            digest.update(path.relative_to(ROOT).as_posix().encode() + b'\0' + path.read_bytes())
+    (destination / 'pair.h').write_text('/* SPDX-License-Identifier: GPL-2.0-only OR MIT */\n'
+                                        f'#define RP1_PAIR "v1-{digest.hexdigest()}"\n')
     (destination / 'overlays.h').write_text('\n'.join(header) + '\n')
     (destination / 'identity.json').write_text(json.dumps(identities, indent=2) + '\n')
     return identities

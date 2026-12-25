@@ -49,7 +49,7 @@
       "const": "rp1_gpclk_dkms"
     },
     "administrationProtocol": {
-      "const": "rp1-gpclk-route-manager"
+      "const": "rp1-route-admin"
     },
     "releaseChannel": {
       "const": "release"

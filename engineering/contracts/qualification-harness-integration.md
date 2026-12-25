@@ -62,13 +62,10 @@ explicit blocker rather than a fabricated value.
   property;
 - exact source-derived GPIO4 or GPIO20 compatibility ID and
   structural compatibility state, separately from external qualification; and
-- management profile and its contract/schema identity; transaction ID, status,
-  boot IDs, configuration hashes, attribution and reconciliation result; and
-- for the runtime profile, exact binding/artifact-set identity, controller
-  session/generation, overlay ownership, and terminal route/application journals.
-  Runtime and packaged boot-route records are not interchangeable.
+- boot ID, kernel, pair identity, both loaded build notes, active route,
+  overlay ID, controller session and generation.
 
-The route manager supplies configured and active route state. WsprryPi supplies
+The route module supplies active route state. WsprryPi supplies
 requested and persisted state. `QUERY` supplies the module-reported route
 and compatibility identity. The DKMS diagnostics report independently records
 the live endpoint topology and agreement; none of these observations may be

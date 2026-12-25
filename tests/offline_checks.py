@@ -8,11 +8,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CHECKS = (
     'check_versioning.py',
-    'check_provider_lifecycle.py',
-    'check_apt_first_install.py',
-    'check_provider_facade.py',
-    'check_release_acceptance.py',
-    'check_provider_update_integration.py',
     'check_development_workflow.py',
     'check_development_identity.py',
     'check_spdx.py',
@@ -34,17 +29,8 @@ CHECKS = (
     'check_qualification_metadata.py',
     'check_qualification_harness_contract.py',
     'check_dkms_kernel_scope.py',
-    'check_route_manager.py',
-    'check_runtime_inventory.py',
+    'check_independent.py',
     'check_runtime_controller.py',
-    'check_runtime_manager.py',
-    'check_runtime_provider.py',
-    'check_runtime_activation.py',
-    'check_runtime_contracts.py',
-    'check_runtime_output.py',
-    'check_runtime_restoration.py',
-    'check_runtime_inhibitor_cleanup.py',
-    'check_development_route_manager.py',
     'check_doc_links.py',
 )
 

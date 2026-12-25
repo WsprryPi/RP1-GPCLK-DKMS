@@ -222,9 +222,14 @@ def test_controlled_lifecycle() -> None:
         manifest=evidence/"rendered-source/DEVELOPMENT_MANIFEST.json"; value=json.loads(manifest.read_text())
         assert value["developmentState"]=="development-output-inhibited" and value["installedModule"]["moduleName"]=="rp1_gpclk_dkms"
         replacement=base/"replacement-evidence"
+        blocked=command(str(source/"scripts/development-install"),"--source",str(source),"--kernel",kernel,"--route","gpio4","--output-inhibit","1","--load","--evidence-directory",str(replacement),cwd=source,env=environment)
+        assert blocked.returncode == 2 and "loaded module blocks" in blocked.stderr
+        assert not (replacement/"dkms-remove.log").exists()
+        assert command(str(source/"scripts/development-module"),"unload","--manifest",str(manifest),env=environment).returncode == 0
+        replacement = base/"inactive-replacement"
         replaced=command(str(source/"scripts/development-install"),"--source",str(source),"--kernel",kernel,"--route","gpio4","--output-inhibit","1","--load","--evidence-directory",str(replacement),cwd=source,env=environment)
         assert replaced.returncode==0,replaced.stderr
-        assert (replacement/"dkms-remove.log").is_file() and (replacement/"module-unload-for-replace.log").is_file()
+        assert (replacement/"dkms-remove.log").is_file() and not (replacement/"module-unload-for-replace.log").exists()
         backup = json.loads((replacement/"ROLLBACK.json").read_text())
         assert (pathlib.Path(backup["priorSource"])/"DEVELOPMENT_MANIFEST.json").is_file()
         for item in backup["prior"]["installedArtifacts"]:

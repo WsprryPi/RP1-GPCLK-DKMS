@@ -2,17 +2,18 @@
 
 # RP1 DKMS
 
-RP1-GPCLK-DKMS provides Linux kernel modules and managed GPIO route administration for
-RP1 on Raspberry Pi 5 and Compute Module 5 systems. DKMS builds the modules for
-the installed stock Raspberry Pi kernel. The stock `clk-rp1` driver remains the
-clock provider; no custom kernel is required.
+RP1-GPCLK-DKMS provides independent clock and route modules for Raspberry Pi 5
+and Compute Module 5. DKMS builds both against stock Raspberry Pi headers.
+The stock `clk-rp1` driver remains the clock provider.
 
-Use a WsprryPi installer that supports the 2.x provider generation or later.
-Earlier installations require removal through the installer that owns them.
-See [installation requirements](docs/installation.md) before changing providers.
+[Install the Debian package](docs/installation.md), reboot and inspect
+`sudo rp1-route status`. The driver starts without a route. An administrator
+can select GPIO4 or GPIO20 for a compatible client. No station software is required.
 
-WsprryPi independently controls production provider selection. Build results
-do not establish hardware, timing, waveform, spectral, or RF qualification.
+**Managed clients must migrate before upgrading.** Follow the
+[managed exit procedure](docs/maintenance.md) with the existing software.
+The standalone package cannot restore a managed application or its settings.
+Reboot activation and physical operation require separate target verification.
 
 [Published operator handbook](https://rp1docs.wsprrypi.net/) · [Documentation nexus](https://docs.wsprrypi.net/)
 
@@ -25,10 +26,9 @@ Unknown identity, conflicting ownership, or uncertain cleanup blocks operation.
 Use the carrier mapping for custom connectors.
 
 The source package contains both modules, canonical userspace interfaces,
-inactive route overlays, and route management tools. Package installation does
-not load modules, select a route, edit boot configuration, operate services, or
-authorize output. Runtime deployment, neutral activation, route selection, and
-transmission are separate operations. A GPIO clock signal requires suitable RF
+inactive overlays and a root-only route command. Package changes leave loaded
+modules and routes alone. A GPIO clock signal requires suitable RF
+
 interfacing, termination, and filtering.
 
 The local operator handbook explains [setup](docs/getting-started.md),

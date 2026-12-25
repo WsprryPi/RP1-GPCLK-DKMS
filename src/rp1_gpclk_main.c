@@ -112,6 +112,13 @@ static int rp1_gpclk_open(struct inode *inode, struct file *file)
 		rp1_gpclk_lifetime_put(device);
 		return ret;
 	}
+#ifdef RP1_RUNTIME_CONTROLLER
+	if (READ_ONCE(route_cleanup_failed) || !rp1_route_open()) {
+		kfree(context);
+		rp1_gpclk_lifetime_put(device);
+		return -EBUSY;
+	}
+#endif
 	file->private_data = context;
 	return nonseekable_open(inode, file);
 }
@@ -128,6 +135,9 @@ static int rp1_gpclk_release(struct inode *inode, struct file *file)
 	mutex_unlock(&context->device->lock);
 	rp1_gpclk_lifetime_put(context->device);
 	kfree(context);
+#ifdef RP1_RUNTIME_CONTROLLER
+	rp1_route_close();
+#endif
 	return 0;
 }
 
@@ -260,7 +270,7 @@ static void rp1_gpclk_remove(struct platform_device *pdev)
 	    device->tick_state_captured ||
 	    READ_ONCE(device->pin_transition) != RP1_GPCLK_PINS_SAFE ||
 	    READ_ONCE(device->worker))
-		route_cleanup_failed = true;
+		WRITE_ONCE(route_cleanup_failed, true);
 #endif
 	rp1_gpclk_resources_release(device);
 	rp1_gpclk_endpoint_release(device);
@@ -273,9 +283,7 @@ static const struct of_device_id rp1_gpclk_of_match[] = {
 	{ }
 };
 #ifndef RP1_RUNTIME_CONTROLLER
-/* Runtime administration explicitly loads the checked consumer after APPLY.
- * Do not race that step with OF-modalias autoload on the new endpoint.
- */
+/* Only the standalone firmware profile uses OF autoload. */
 MODULE_DEVICE_TABLE(of, rp1_gpclk_of_match);
 #endif
 
@@ -506,7 +514,7 @@ static int rp1_gpclk_bootstrap_endpoint(void)
 	return 0;
 }
 
-static int __init rp1_gpclk_init(void)
+static int rp1_gpclk_start(void)
 {
 	int ret;
 
@@ -514,18 +522,13 @@ static int __init rp1_gpclk_init(void)
 	pr_warn("rp1-gpclk-dkms: TEST-ONLY fault artifact stage=%u\n",
 		RP1_GPCLK_TARGET_FAULT_STAGE);
 #endif
-#ifdef RP1_RUNTIME_CONTROLLER
-	ret = rp1_route_consumer_attach();
-	if (ret)
-		return ret;
-#endif
 	ret = rp1_gpclk_validate_endpoint_topology();
 	if (ret)
-		goto detach_controller;
+		return ret;
 	ret = bus_register_notifier(&platform_bus_type,
 				    &rp1_gpclk_platform_bus_notifier);
 	if (ret)
-		goto detach_controller;
+		return ret;
 	ret = platform_driver_register(&rp1_gpclk_driver);
 	if (ret)
 		goto unregister_notifier;
@@ -539,14 +542,10 @@ unregister_driver:
 unregister_notifier:
 	bus_unregister_notifier(&platform_bus_type,
 				&rp1_gpclk_platform_bus_notifier);
-detach_controller:
-#ifdef RP1_RUNTIME_CONTROLLER
-	rp1_route_consumer_detach(true);
-#endif
 	return ret;
 }
 
-static void __exit rp1_gpclk_exit(void)
+static void rp1_gpclk_shutdown_route(void)
 {
 	struct platform_device *created;
 
@@ -560,8 +559,37 @@ static void __exit rp1_gpclk_exit(void)
 	platform_driver_unregister(&rp1_gpclk_driver);
 	bus_unregister_notifier(&platform_bus_type,
 				&rp1_gpclk_platform_bus_notifier);
+}
+
 #ifdef RP1_RUNTIME_CONTROLLER
-	rp1_route_consumer_detach(route_cleanup_failed);
+static int rp1_gpclk_stop(void)
+{
+	rp1_gpclk_shutdown_route();
+	return route_cleanup_failed ? -EIO : 0;
+}
+
+static const struct rp1_route_ops rp1_ops = {
+	.owner = THIS_MODULE,
+	.start = rp1_gpclk_start,
+	.stop = rp1_gpclk_stop,
+};
+#endif
+
+static int __init rp1_gpclk_init(void)
+{
+#ifdef RP1_RUNTIME_CONTROLLER
+	return rp1_route_register(&rp1_ops, RP1_PAIR);
+#else
+	return rp1_gpclk_start();
+#endif
+}
+
+static void __exit rp1_gpclk_exit(void)
+{
+#ifdef RP1_RUNTIME_CONTROLLER
+	rp1_route_unregister();
+#else
+	rp1_gpclk_shutdown_route();
 #endif
 }
 

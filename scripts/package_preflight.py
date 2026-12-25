@@ -86,21 +86,6 @@ def policy(root, regular):
         if policy_bytes(root, optout, regular).strip() not in (b'', b'1'):
             raise ValueError('invalid provider opt-out marker')
         return 'inactive'
-    enrollment = root/'var/lib/wsprrypi-apt/enrollment.json'
-    if os.path.lexists(enrollment):
-        def unique(pairs):
-            result = dict(pairs)
-            if len(result) != len(pairs):
-                raise ValueError('duplicate enrolled policy field')
-            return result
-        record = json.loads(policy_bytes(root, enrollment, regular), object_pairs_hook=unique)
-        if not isinstance(record, dict):
-            raise ValueError('invalid enrolled RP1 policy')
-        choice = record.get('rp1')
-        if choice == 'disabled':
-            return 'inactive'
-        if choice not in ('auto','preserve'):
-            raise ValueError('unknown enrolled RP1 policy')
     if target != 'eligible':
         return target
     architecture = subprocess.check_output(['/usr/bin/dpkg', '--print-architecture'],
@@ -272,7 +257,7 @@ def payload_ownership(root, complete=False):
                 raise ValueError('missing package payload requires reinstall: '+str(path))
             continue
         if path in hashes:
-            expected_mode = (0o644 if path.name in ('version.h', 'package-identity.json') else 0o755 if path.name in ('rp1-gpclk-route-manager','rp1-gpclk-dkms-detect') or
+            expected_mode = (0o644 if path.name in ('version.h', 'package-identity.json') else 0o755 if path.name in ('rp1-route','rp1-gpclk-route-manager','rp1-gpclk-dkms-detect') or
                              path.is_relative_to(root/'usr/libexec/rp1-gpclk-dkms') else 0o644)
             if stat.S_IMODE(path.stat().st_mode) != expected_mode:
                 raise ValueError('modified package mode preserved: '+str(path))
@@ -299,7 +284,7 @@ def payload_ownership(root, complete=False):
                 if member.is_dir() and (member.is_symlink() or member.stat().st_uid != OWNER_UID or
                                         stat.S_IMODE(member.stat().st_mode) != 0o755):
                     raise ValueError('unsafe private package descendant: '+str(member))
-    for name in ('usr/sbin/rp1-gpclk-route-manager',
+    for name in ('usr/lib/systemd/system/rp1-gpclk-boot.service', 'usr/sbin/rp1-route','usr/sbin/rp1-gpclk-route-manager',
                  'usr/lib/systemd/system-generators/rp1-gpclk-dkms-detect',
                  'usr/lib/systemd/system/rp1-gpclk-dkms-detect.service',
                  'usr/lib/systemd/system/rp1-gpclk-route-manager.socket',
@@ -377,7 +362,7 @@ def cache_ownership(version, source, root):
             generated.update({obj.as_posix(), (obj.parent/('.'+obj.name+'.cmd')).as_posix(),
                               (obj.parent/('.'+obj.name+'.d')).as_posix()})
     generated.update('build/runtime-controller/'+name for name in
-                     ('gpio4.dtbo', 'gpio20.dtbo', 'overlays.h', 'identity.json'))
+                     ('gpio4.dtbo', 'gpio20.dtbo', 'overlays.h', 'pair.h', 'identity.json'))
     generated.add('scripts/__pycache__/overlay_builder.'+sys.implementation.cache_tag+'.pyc')
     build_names = source_names | generated
     directories = {p.as_posix() for name in build_names for p in Path(name).parents}
@@ -598,17 +583,71 @@ def kernel_configuration(kernel):
     return regular(config.resolve()).decode()
 
 
+def read_pair(module):
+    path = module/'parameters/pair_id'
+    if not path.is_file() or path.is_symlink() or module.is_symlink():
+        raise ValueError('missing pair identity')
+    identity = path.read_text().strip()
+    if not re.fullmatch(r'v[0-9]+-[0-9a-f]{64}', identity):
+        raise ValueError('invalid pair identity')
+    return identity
+
+
+MODULES = ('rp1_gpclk_dkms', 'rp1_route_controller')
+
+
+def running_pair(root):
+    modules = [root/'sys/module'/name for name in MODULES]
+    if not any(map(present, modules)):
+        return None
+    pair = read_pair(modules[0])
+    if (read_pair(modules[1]) != pair or
+            any((m/'initstate').read_text().strip() != 'live' for m in modules)):
+        raise ValueError('incomplete or mixed running module pair')
+    return pair
+
+
+def active_route(root):
+    route = (root/'sys/module/rp1_route_controller/parameters/active_route').read_text().strip()
+    if route not in ('0', '1', '2'):
+        raise ValueError('invalid running route')
+    return int(route)
+
+
+def reboot_required(root, kernel):
+    # Compare the loaded GNU build notes with both files for this kernel.
+    # Equality alone never certifies boot configuration or output readiness.
+    if not KERNEL.fullmatch(kernel) or not running_pair(root):
+        return True
+    installed = (root/'lib/modules').resolve()
+    for name in MODULES:
+        paths = list((installed/kernel/'updates/dkms').glob(name+'.ko*'))
+        if len(paths) != 1:
+            return True
+        note = (root/'sys/module'/name/'notes/.note.gnu.build-id').read_bytes()
+        if (len(note) != 36 or note[:16] != bytes.fromhex('040000001400000003000000474e5500')
+                or module_elf(paths[0]).count(note) != 1):
+            return True
+    return False
+
+
 def check(root=Path('/'), operation='configure', *, target='eligible'):
-    if operation not in ('unpack', 'configure', 'remove'):
+    if operation not in ('unpack', 'configure', 'remove', 'upgrade'):
         raise ValueError('unknown package operation')
     owned = payload_ownership(root, complete=operation == 'configure')
     registration_ownership(root, owned)
     mode = package_transition(root, owned) if operation == 'unpack' else None
-    for name in ('rp1_gpclk_dkms', 'rp1_route_controller'):
-        if (root/'sys/module'/name).exists():
+    modules = [root/'sys/module'/n for n in MODULES]
+    running = any(map(present, modules))
+    if running:
+        if operation == 'remove' or target != 'eligible' or root/RECEIPT not in owned:
             raise ValueError('loaded provider blocks package mutation')
-    for name in ('dev/rp1-gpclk', 'dev/rp1-route-admin',
-                 'run/rp1-gpclk-dkms/route-manager.sock',
+        running_pair(root)
+        if not (root/'dev/rp1-route-admin').is_char_device() or (root/'dev/rp1-route-admin').is_symlink():
+            raise ValueError('unverified running module pair')
+    elif any(present(root/'dev'/n) for n in ('rp1-gpclk', 'rp1-route-admin')):
+        raise ValueError('foreign endpoint')
+    for name in ('run/rp1-gpclk-dkms/route-manager.sock',
                  'etc/rp1-gpclk-dkms/runtime-controller.json',
                  'var/lib/rp1-gpclk-dkms/runtime-admin',
                  'var/lib/rp1-gpclk-dkms/update-application.json',
@@ -616,7 +655,6 @@ def check(root=Path('/'), operation='configure', *, target='eligible'):
                  'var/lib/rp1-gpclk-dkms/development',
                  'etc/rp1-gpclk-dkms/development',
                  'etc/rp1-gpclk-dkms/enrollment.json',
-                 'var/lib/wsprrypi/rp1-gpclk-dkms-installation.json',
                  'var/lib/rp1-gpclk-dkms/provider-installation.json',
                  'etc/systemd/system/rp1-gpclk-route-manager@.service.d',
                  'etc/systemd/system/sockets.target.wants/rp1-gpclk-route-manager.socket',
@@ -625,18 +663,30 @@ def check(root=Path('/'), operation='configure', *, target='eligible'):
                  'usr/lib/rp1-gpclk-dkms/runtime-uapi',
                  'usr/lib/rp1-gpclk-dkms/package_preflight.py',
                  'usr/lib/rp1-gpclk-dkms/uapi',
-                 'usr/lib/rp1-gpclk-dkms/schema',
-                 'etc/systemd/system/wsprrypi.service.d/90-rp1-route-inhibit.conf',
-                 'etc/systemd/system/wsprrypi.service.d/91-rp1-route-idle.conf'):
+                 'usr/lib/rp1-gpclk-dkms/schema'):
         path = root/name
         if path.exists() or path.is_symlink():
             raise ValueError('recover through owning workflow before package mutation: '+name)
     if any((root/'usr/lib/rp1-gpclk-dkms').glob('runtime_*.py')):
         raise ValueError('runtime tool residue requires owning removal')
+    routes = []
     for path in (root/'sys/firmware/devicetree/base').rglob('compatible'):
         data = path.read_bytes()
         if b'wsprrypi,rp1-gpclk-dkms-v1' in data.split(b'\0'):
-            raise ValueError('firmware or foreign RP1 route node blocks package mutation')
+            routes.append(path.parent.name)
+            if running:
+                number = active_route(root)
+                if (number == 0 or path.parent.name != ('', 'rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20')[number]
+                        or (path.parent/'wsprrypi,route').read_bytes() != number.to_bytes(4, 'big')):
+                    raise ValueError('controller and live route disagree')
+    if routes and (not running or len(routes) != 1 or routes[0] not in
+                   ('rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20')):
+        raise ValueError('firmware or foreign RP1 route node blocks package mutation')
+    endpoint = root/'dev/rp1-gpclk'
+    if running and (bool(routes) != bool(active_route(root)) or
+                    bool(routes) != present(endpoint) or
+                    (routes and (endpoint.is_symlink() or not endpoint.is_char_device()))):
+        raise ValueError('route and endpoint disagree')
     for name in ('boot/firmware/config.txt', 'boot/config.txt'):
         config = root/name
         if present(config) and re.search(r'^\s*(?:include\b|dtoverlay\s*=\s*rp1-gpclk-)',
@@ -652,7 +702,7 @@ def check(root=Path('/'), operation='configure', *, target='eligible'):
     if any((root/'etc/dkms').glob('rp1-gpclk-dkms*.conf')):
         raise ValueError('administrator module override requires separate review')
     compression_policy(root)
-    if operation == 'remove':
+    if operation in ('remove', 'upgrade'):
         return
     if present(root/'etc/dkms/no-autoinstall'):
         raise ValueError('administrator disabled DKMS autoinstall; explicit review required')
@@ -755,13 +805,13 @@ if __name__ == '__main__':
     try:
         import argparse
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument('operation', choices=('configure', 'remove', 'unpack', 'installed', 'policy', 'defer', 'clear', 'build'))
+        parser.add_argument('operation', choices=('configure', 'remove', 'upgrade', 'unpack', 'installed', 'boot', 'policy', 'defer', 'clear', 'build'))
         parser.add_argument('--package', type=Path)
         parser.add_argument('--kernel')
         parser.add_argument('--print-target', action='store_true')
         args = parser.parse_args()
-        if args.print_target and args.operation not in ('configure', 'remove'):
-            raise ValueError('target output requires configure or remove')
+        if args.print_target and args.operation not in ('configure', 'remove', 'upgrade'):
+            raise ValueError('target output requires configure, upgrade or remove')
         if bool(args.kernel) != (args.operation == 'build'):
             raise ValueError('--kernel requires the package build operation')
         if args.operation == 'unpack' and INCOMING is None:
@@ -784,7 +834,9 @@ if __name__ == '__main__':
         if args.operation == 'policy':
             print(target)
             raise SystemExit(0)
-        mode = check(operation='configure' if args.operation == 'installed' else args.operation, target=target)
+        if args.operation == 'boot' and (target != 'eligible' or not KERNEL.fullmatch(platform.release())):
+            raise SystemExit(1)
+        mode = check(operation='configure' if args.operation in ('installed', 'boot') else args.operation, target=target)
         if args.operation in ('configure','installed','unpack') and target == 'eligible':
             kernels = [k for k in Path('/lib/modules').iterdir() if KERNEL.fullmatch(k.name)]
             if not kernels:
@@ -794,7 +846,7 @@ if __name__ == '__main__':
         if args.print_target:
             print(target)
             raise SystemExit(0)
-        if args.operation == 'installed' and target == 'eligible':
+        if args.operation in ('installed', 'boot') and target == 'eligible':
             for kernel in (Path('/lib/modules')).glob('*'):
                 if not KERNEL.fullmatch(kernel.name):
                     continue

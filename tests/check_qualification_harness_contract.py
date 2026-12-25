@@ -21,9 +21,9 @@ for boundary in ("fixture blockage", "semantic validator", "exactly one",
     assert boundary in plain
 import sys
 sys.path.insert(0, str(ROOT / "scripts"))
-import runtime_binding
+import version_identity
 for route in ("gpio4", "gpio20"):
-    assert runtime_binding.COMPATIBILITY[route] == f"v{runtime_binding.PRODUCT_VERSION}-rp1-{route}"
+    assert version_identity.COMPATIBILITY[route] == f"v{version_identity.VERSION}-rp1-{route}"
 for prohibited in ("/dev/mem", "automatic fallback", "generic event"):
     assert prohibited in plain
 

@@ -22,8 +22,11 @@ ifneq ($(strip $(RP1_TARGET_FAULT_STAGE)),)
 ccflags-y += -DRP1_GPCLK_TARGET_FAULT_STAGE=$(RP1_TARGET_FAULT_STAGE)
 endif
 
-# Deliberate development-only opt-in; the default package remains unchanged.
+# The Debian DKMS profile always builds the resident pair.
 ifeq ($(RP1_RUNTIME_CONTROLLER),1)
+ifneq ($(strip $(RP1_TARGET_FAULT_STAGE)),)
+$(error Target fault injection is forbidden for the resident pair)
+endif
 obj-m += rp1_route_controller.o
 rp1_route_controller-y := controller/main.o
 ccflags-y += -DRP1_RUNTIME_CONTROLLER -I$(src)/build/runtime-controller

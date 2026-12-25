@@ -76,7 +76,7 @@ def observe(stage, action, expected=0):
     else:
         require(expected == 0, stage+' accepted an invalid fixture')
         diagnostic = ''
-    STEPS.append({'stage': stage, 'command': ['in-process', 'runtime_deployment.Files.prune_removed_directories'],
+    STEPS.append({'stage': stage, 'command': ['in-process', 'package_preflight.check'],
                   'exitStatus': expected, 'before': before, 'after': snapshot(), 'diagnosticTail': diagnostic})
     neutral()
 
@@ -264,44 +264,23 @@ def clean_cycle():
 
 
 def packaged_runtime_baseline():
-    """Real passive package data plus a filesystem-only runtime inverse.
-
-    No controller, service, endpoint or hardware operation is performed.
-    """
     installed(run('clean-install', ['dpkg', '-i', DEB]))
-    sys.path[:0] = ['/source/scripts', '/source/tests']
-    import runtime_deployment as deployment
-    import runtime_provider as provider
-    baseline = deployment.Files().packaged_baseline()
-    require(len(baseline) == 4, 'exact passive package baseline required')
-    files = deployment.Files()
-    # Reproduce the inverse's final filesystem phase against real package
-    # inventory. Earlier administrative effects are outside this test class.
-    observe('preserve-passive-baseline', files.prune_removed_directories)
-    for name, expected in baseline.items():
-        require(Path(name).exists() and sha(Path(name)) == expected,
-                'runtime pruning changed passive package data')
-    host = provider.Host.__new__(provider.Host)
-    host.files = files
-    host.services = lambda: {name: {'load': 'loaded', 'active': 'inactive'} for name in
-        ('rp1-gpclk-route-manager.socket', 'rp1-gpclk-route-manager@.service')}
-    host.module = lambda name: {'status': 'absent'}
-    host.endpoint = lambda name: {'status': 'absent'}
-    host.socket = lambda: {'status': 'absent'}
-    require(host.update_absent(), 'verified passive package units prevent runtime absence')
+    sys.path.insert(0, '/usr/libexec/rp1-gpclk-dkms')
+    import package_preflight
+    observe('preserve-passive-baseline', package_preflight.check)
     overlay = Path('/usr/lib/rp1-gpclk-dkms/overlays/rp1-gpclk-gpio4.dtbo')
     original = overlay.read_bytes()
     overlay.write_bytes(b'changed overlay')
     try:
-        observe('refuse-changed-passive-baseline', files.prune_removed_directories, 1)
+        observe('refuse-changed-passive-baseline', package_preflight.check, 1)
         require(overlay.read_bytes() == b'changed overlay', 'changed overlay was removed')
     finally: overlay.write_bytes(original)
     foreign = overlay.parent/'foreign.dtbo'; foreign.write_bytes(b'preserve')
     try:
-        observe('refuse-foreign-passive-baseline', files.prune_removed_directories, 1)
+        observe('refuse-foreign-passive-baseline', package_preflight.check, 1)
         require(foreign.read_bytes() == b'preserve', 'foreign member was removed')
     finally: foreign.unlink()
-    absent(run('purge-after-runtime-retirement', ['dpkg', '--purge', PACKAGE]))
+    absent(run('purge-after-payload-check', ['dpkg', '--purge', PACKAGE]))
 
 
 def dependency_recovery():
@@ -462,7 +441,7 @@ os.execv('@REAL@', ['@REAL@', *sys.argv[1:]])
 
 
 def foreign_state():
-    for name in ('var/lib/wsprrypi/rp1-gpclk-dkms-installation.json',
+    for name in ('var/lib/rp1-gpclk-dkms/provider-installation.json',
                  'etc/rp1-gpclk-dkms/runtime-controller.json',
                  'var/lib/rp1-gpclk-dkms/route-transactions/foreign.json',
                  f'usr/src/rp1-gpclk-dkms-{VERSION}/DEVELOPMENT_MANIFEST.json'):

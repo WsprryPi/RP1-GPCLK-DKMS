@@ -2,173 +2,79 @@
 
 # Maintenance and recovery
 
-For a kernel update, retain the previous kernel's RP1 module files and recovery
-records until provider maintenance has completed. DKMS builds modules for the
-new kernel when its matching headers are installed. A saved runtime deployment
-also needs maintenance; a successful DKMS build alone does not restore its route.
-A compatible recovery adapter can remove an inactive previous-kernel deployment
-with transmission disabled. Missing or changed recovery files require reviewed
-recovery rather than deleting ownership records or forcing module removal.
+## Identify the installation
 
-Use WsprryPi's installer and update workflow for an installation it manages.
-Keep the previous installer/source or release details and administrator recovery
-backups until the update completes successfully. Do not install a package
-or development tree over an unexplained provider state.
+Inspect `dpkg-query -W -f='${Status} ${Version}\n' rp1-gpclk-dkms`, the
+installed package inventory, DKMS state, loaded modules, route and provider
+receipts. If all are absent, skip retirement. For a verified standalone
+installation use ordinary upgrades. If ownership is ambiguous, a transaction
+is pending or files have changed, stop and use the original owner's recovery
+procedure. Preserve configuration, signing material and recovery inputs.
 
-Before any change, [make the transmitter idle](getting-started.md#make-the-transmitter-idle).
-If a route transaction is already unresolved, first
-[read its status](routes.md#if-the-browser-disconnects). Starting a second change
-can make the original failure harder to diagnose.
+## Managed exit
 
-## Update WsprryPi or the provider
+The following procedure applies to an authenticated 2.0.6-1 managed release
+owned by `WsprryPi/WsprryPi`. Verify the actual installed version, scripts
+and matching tagged source before proceeding. For other versions use that
+release's procedure. Keep the old software available until removal completes.
 
-1. Confirm idle state, transmission disabled, and no outstanding route transaction.
-2. Record the current application/provider versions and retain the previous
-   installation inputs.
-3. Follow your WsprryPi version's
-   [installation/update procedure](https://wsprry-pi.readthedocs.io/en/devel/Install/index.html#install-wsprrypi),
-   keeping the intended application channel. It verifies
-   the owned state, prepares the runtime for replacement, then validates or
-   installs the selected provider and restores neutral administration.
-4. Check the complete installer result. An explicitly saved RP1 route may
-   be restored with transmission disabled.
-5. Reopen the configuration URL, confirm the intended route and
-   [ready/neutral status](status.md), and check that **Transmit enabled** is off.
-   Resume normal operation only after those checks and your RF-path checks.
+Before changing the station, simulate `apt-get -s remove rp1-gpclk-dkms`.
+The release facade runs `apt-get remove -y rp1-gpclk-dkms`. If the simulation
+would remove other packages, stop before preparing runtime removal. A client
+that requires `rp1-gpclk-dkms (<< 3~)` also blocks installation of 3.0.0.
+Obtain a supported exit from the client owner that preserves the old tools
+and recovery path. Recheck the transaction before final removal.
 
-For an active installation of 2.0.0, 2.0.1, 2.0.2, 2.0.3, 2.0.4, or 2.0.5, use the owning installer to prepare the runtime before upgrading to 2.0.6. For 1.x, finish pending recovery and remove the provider through its original installer or package owner before installing 2.x.
+1. Disable transmission and automatic restarts, cancel work, confirm idle
+   output and stop the old client. Keep its maintenance tools installed.
+   Prevent APT and station startup reconciliation from racing retirement.
+2. Use the old `/usr/lib/rp1-gpclk-dkms/runtime_route_client.py query`.
+   For a selected route run that tool as root with `remove gpio4 --execute`
+   or `remove gpio20 --execute` matching the observation. Confirm a neutral
+   route, no clock endpoint, no owner and safe output. Recheck the client
+   remains stopped. Never guess the route or delete its journal.
+3. Verify the exact retained facade entrypoint and hashes from
+   `/var/lib/rp1-gpclk-dkms/facade/active.json` against the owning release.
+   Set `OLD` to the verified absolute path to its `provider_lifecycle.py`.
+   As root, run each command separately. Check exit zero, the v1 lifecycle
+   response, `status: ok`, ownership and current receipt at every step.
 
-On a 64-bit kernel with 32-bit armhf userspace, earlier 2.0 releases can select
-GPIO4 but fail to read the consumer device. An idle response error or
-`Inappropriate ioctl for device` can leave the application stopped. Version
-2.0.6 supports these requests on kernels with CONFIG_COMPAT.
+```sh
+python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi status
+python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi removal-plan
+python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi prepare-runtime-removal --plan-sha256 "$FIRST"
+python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi removal-plan
+python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi remove --remove true --plan-sha256 "$SECOND"
+```
 
-Keep transmission disabled and preserve the settings, ownership receipts,
-journals and recovery files. Use the owning installer to inspect and recover
-the deployment before retrying. If it cannot verify idle state or prior service
-intent, leave the service inhibited. Do not delete journals, force module
-removal or restart the application manually. For a disposable installation
-that cannot be retired safely, preserve the evidence and use an authorized
-clean installation on the same card.
+Set `FIRST` and `SECOND` separately to each reviewed plan's `planSha256`
+immediately before its effect. Preparation must finish while the old client
+tools still exist. If recovery requires reboot, keep transmission disabled,
+use the old supported recovery and obtain fresh plans after reinspection.
 
-Foreign or modified files and mixed ownership are preserved through refusal.
-Direct package upgrade/downgrade is not a rollback procedure. Development-to-release migration and incompatible transitions require owning cleanup,
-verified absence, then installation of the selected exact software.
+The old owner journals and retires its receipt before running the installed
+removal preflight and APT removal. Check that the guard succeeded and that
+`postconditions.providerAbsent` is true and `transmissionAuthorized` false.
+Verify package, runtime, routes and both modules are absent. Resolve remaining
+client startup hooks with their owner before installing the standalone package.
+On refusal preserve all evidence and resume through the old owner. Never force
+dpkg, edit maintainer scripts or manually remove receipts.
 
-## Standalone package updates
+The installed 2.0.6-1 prerm calls
+`python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py remove --print-target`
+before an upgrade to a different version. Only an exact Debian version repeat
+skips this check. A direct managed upgrade is therefore unsafe. For an already
+passive predecessor verify that this command succeeds before replacement.
 
-For an independently administered inactive package, an exact repeat verifies the
-installed files and retains intact modules. Installing a deliberately changed
-build under the same version retires the previous modules and rebuilds them.
-A newer compatible package can upgrade
-through Debian and DKMS. Before invoking the package manager, run the incoming
-reviewed source's read-only preflight with the verified candidate package. Keep the
-previous package for recovery, and check that obsolete source, DKMS, schema, and
-module artifacts are gone after the update. Changed files, unknown ownership,
-incompatible lifecycle state, or an active runtime require owning recovery first.
-Follow the [standalone package procedure](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/devel/engineering/operations/package-lifecycle.md)
-for commands, removal, and explicit downgrade recovery.
+## Ordinary upgrades and removal
 
-## After a kernel update
+Use the authenticated Debian package path. Retain the previous package.
+Check DKMS and [status](status.md) after configuration. Correct a failed
+build or missing header before reboot. Retry only the attributable package.
+Do not start new output on an unverified interface. Stop and close clients
+before reboot. Recheck both modules, the boot unit and neutral state afterwards.
 
-DKMS builds against eligible installed header trees. A module built for the
-old kernel is not automatically usable with the new one.
-
-1. Let the OS package update and its DKMS work finish. Retain any header,
-   build, or signing error. If the OS update requests a reboot, arrange it with
-   transmission stopped; a route change by itself does not require one.
-2. Once the update has finished, and after any requested reboot, compare the
-   running kernel with the installed module build using the
-   [read-only inventory commands](command-line.md#system-and-module-inventory).
-   `uname -r` reports the kernel running now, not a newly installed kernel
-   that has not yet booted.
-3. If headers or builds are missing, retain the install/build error and use
-   the owning installation procedure to repair the exact prerequisite.
-4. Wait for WsprryPi's startup workflow, then check the saved route and idle
-   state through the web interface. An old journal alone does not prove
-   current-boot ownership. If the failure persists, stop here and collect the result.
-
-Do not manually load a mismatched module, bypass signing policy, or force a
-route to restore output. Build success does not establish timing or RF quality.
-
-## When service restoration fails
-
-The route transaction and restoration of WsprryPi are separately verified.
-A browser disconnect alone does not prove either failed. Use **Retry status**
-or the [installed client's query](command-line.md#managed-runtime-inspection)
-to establish the last result before choosing a recovery command.
-
-1. Keep transmission disabled. Retain the route, full response, and
-   [service logs](command-line.md#service-and-kernel-messages).
-2. Have the administrator correct the reported service prerequisite. Do not
-   remove a mask, rewrite a service, or reinstall the provider just to make the
-   status disappear.
-3. Choose the action matching the confirmed outcome:
-
-   | Confirmed outcome | Recovery action |
-   | --- | --- |
-   | GPIO selection completed; application restoration failed | Retry `restore --execute`; it does not switch the overlay again. |
-   | **Route removed; service unavailable** | Retry `remove gpio4 --execute` or `remove gpio20 --execute` for the GPIO that was removed. |
-   | Transaction incomplete, route unclear, ownership conflict, or cleanup fault | Stop and request reviewed recovery; neither of the above retries establishes the missing proof. |
-
-4. Run only the corresponding [administrative command](command-line.md#administrative-recovery),
-   then query again. A selected route should be unchanged after restoration;
-   successful normal removal should remain neutral. A previously running
-   application returns idle. A previously stopped or administrator-masked
-   service stays stopped or masked; that intent is not a restoration failure.
-5. If the retry refuses or the expected state is not confirmed, retain that
-   response and request support. Do not cycle through the other commands.
-
-See the [administrative command reference](command-line.md#administrative-recovery)
-for exact commands. A missing manager, ownership conflict, or cleanup fault
-requires investigation before retrying an effect.
-
-## Recover an interrupted transaction
-
-Recovery is different from normal route removal. **Recovery returns to no
-route and intentionally leaves WsprryPi inhibited.** It may stop the application
-and does not automatically resume operation.
-
-1. Preserve the failing response and collect a support bundle before making
-   further changes when possible. If the web interface is unavailable, retain
-   the [read-only command results](command-line.md) instead.
-2. Have the administrator or support reviewer identify the interrupted
-   transaction and confirm that the installed runtime owns it. A generic
-   `recovery_required` classification can refer to deployment, activation,
-   route, or application restoration; the route client's `recover` is not a
-   universal repair for all of them.
-3. Only for the reviewed route-transaction case, use **Recover to no route**
-   if offered, or the installed client's
-   [route recovery command](command-line.md#recover-an-interrupted-route-transaction).
-   Read its confirmation: WsprryPi can stop and remain unavailable afterward.
-4. Query and retain the result. Recovery must confirm no active route and
-   retained application inhibition. A fault, refusal, or unknown state is a
-   stop condition, not permission to attempt another effect.
-5. Keep the recovered system inhibited for administrator review. Restoring
-   administration/application availability and making a new explicit route
-   selection are separate actions. Do not unmask/start the service by hand or
-   delete records to skip that review. Return to the normal route procedure
-   only after the administrator has restored the managed workflow.
-
-## Uninstall
-
-Use WsprryPi's normal uninstall workflow for installer-owned RP1 support. It
-prepares the exact owned runtime for removal before application teardown.
-A preparation failure stops the uninstall; keep its error and records.
-
-Uninstall also removes the application and its configuration. If you only want
-to stop using the GPIO output, use [Remove route](routes.md#remove-the-route)
-instead. If you intend a full uninstall, use the
-[WsprryPi uninstall instructions](https://wsprry-pi.readthedocs.io/en/devel/Install/index.html#uninstall-wsprrypi)
-and check its overall result rather than deleting RP1 directories manually.
-
-Standalone removal requires prior owning route/deployment cleanup and verified
-absence of active modules and endpoints. Follow the
-[package lifecycle procedure](https://github.com/WsprryPi/RP1-GPCLK-DKMS/blob/devel/engineering/operations/package-lifecycle.md).
-Administrator signing keys, trust entries, shared configuration, and unrelated
-files are retained. Removing a GPIO route alone is sufficient if you
-want to stop using that output while keeping the software installed.
-
-## Full removal
-
-Use the WsprryPi uninstall procedure for an application-managed provider. Successful full removal retires its dedicated runtime state and recovery inputs after package and module absence is verified. An empty route group created by that installation is removed when unused. Shared groups, administrator data and unrecognized files are preserved with a diagnostic. An interrupted retirement keeps its recovery receipt; retry the owning uninstall before reinstalling.
+For removal, stop clients, remove the route and verify neutral state. As an
+administrator unload the idle clock module first, then the route module,
+before `sudo apt remove rp1-gpclk-dkms`. Stop on any conflict or cleanup fault.
+Never unload during an ordinary upgrade.

@@ -77,15 +77,9 @@ def main():
         lifecycle.setup()
         def run(stage,*command,expected=0):
             return lifecycle.run(stage,list(command),expected)
-        spec=importlib.util.spec_from_file_location('provider_preflight', '/source/scripts/provider_lifecycle.py')
-        provider=importlib.util.module_from_spec(spec);sys.modules[spec.name]=provider;spec.loader.exec_module(provider)
         def preflight(version):
-            # Synthetic version trees have no Git checkout identity. Only that
-            # authentication seam is replaced: the production caller, subprocess,
-            # package reader, CLI parser, and host-state guard all execute.
-            resolved={'checkout':{},'packagePath':str(packages[version])}
-            with mock.patch.object(provider, 'revalidate_checkout', return_value=sources[version]):
-                provider.package_preflight(resolved, 'unpack', provider.Runner())
+            subprocess.run([sys.executable, '-I', str(sources[version]/'scripts/package_preflight.py'),
+                            'unpack', '--package', str(packages[version])], check=True)
         preflight(VERSION)
         run('install-A','dpkg','-i',str(packages[VERSION]))
         original=lifecycle.snapshot()

@@ -4,7 +4,7 @@
 
 The source supports finite
 generic events, fixed-memory DMA chunking, exact `GPIO4`/`GPIO20` selection,
-runtime switching through none, bounded cancellation/drain, and application restoration.
+runtime switching through none, bounded cancellation/drain, and safe release.
 WsprryPi owns application modes and product policy; DKMS enforces resource,
 ownership, capability and cleanup contracts without a product-mode allowlist.
 
@@ -19,8 +19,8 @@ ownership, capability and cleanup contracts without a product-mode allowlist.
 | Transmission UAPI | Exact `include/uapi/linux/rp1_gpclk.h` bytes and SHA-256 |
 | Administrative UAPI | Exact `include/uapi/linux/rp1_route_admin.h` bytes |
 | Development manifest | `rp1-gpclk-source-development-manifest` |
-| Route-manager protocols | Packaged/source and runtime profiles |
-| Route compatibility identities | Canonical `scripts/runtime_binding.py` mapping for GPIO4 and GPIO20 |
+| Route administration | rp1_route_admin.h |
+| Route compatibility identities | Canonical `scripts/version_identity.py` mapping for GPIO4 and GPIO20 |
 | Classification | `source-development` / `Experimental`; not release-qualified |
 
 Current identity values come from machine-readable source and generated
@@ -42,8 +42,7 @@ Such use establishes no support or qualification claim. A kernel change can
 change module bytes and therefore requires the normal DKMS rebuild and artifact
 identity checks.
 
-The supported development paths remain `development-*` and the explicit runtime
-manager. Source-development renders the same version with separate Experimental
+The supported development paths remain `development-*` and the privileged route ioctl. Source-development renders the same version with separate Experimental
 identity and no release metadata. The [candidate pipeline](../operations/release-candidate.md)
 produces the unpublished package and release-shaped consumer metadata from a
 clean exact commit. Candidate preparation does not freeze or publish the provider.

@@ -2,19 +2,6 @@
 
 # Exact-source development lifecycle
 
-The `source-development` **route-manager binding** remains passive-query-only.
-The source installer can build/install modules; the binding does not authorize
-route effects or provide an automatic startup service. The interlocked runtime
-profile uses a [different managed workflow](runtime-manager-workflow.md).
-
-`python3 scripts/runtime_inventory.py` is a separate bounded read-only collector.
-It accepts no arguments, never opens the RP1 endpoint and never invokes
-dtoverlay. Unreadable files and unavailable commands remain unknown. With
-explicit read-only host authorization it can be run through SSH stdin without
-installation. Its non-atomic report and candidate boot directives never grant
-route administration. Matching build notes corroborate artifact identity but do not establish a
-full hash of executing module memory. See [diagnostics](diagnostics.md) for
-observation limits.
 
 This workflow builds an explicitly selected Git commit directly on a Raspberry
 Pi. It does not require or create a Debian package, release manifest, tag,
@@ -126,7 +113,7 @@ name filter with `.*`. The requested kernel only needs a usable header tree;
 DKMS/compiler errors are returned directly. The release/package source retains
 its stock Raspberry Pi kernel filter unchanged.
 A non-running kernel may be built and installed but cannot be reported loaded.
-Route-neutral mode never unloads a running instance for replacement; any loaded
+Use `--output-inhibit 1` for each clock-disabled check. Development installation refuses live replacement; any loaded
 module, route, endpoint, or installed route overlay is a preflight refusal.
 
 ## Separate operations
@@ -141,7 +128,6 @@ and is not usable as a route-specific enrollment/overlay record.
 
 sudo ./scripts/development-enroll --manifest MANIFEST --route gpio4 --kernel "$(uname -r)"
 sudo ./scripts/development-module load --output-inhibit 1 --manifest MANIFEST
-sudo ./scripts/development-module reload --output-inhibit 1 --manifest MANIFEST
 ./scripts/development-module status --manifest MANIFEST
 ./scripts/development-endpoint --manifest MANIFEST --json
 sudo ./scripts/development-module unload --manifest MANIFEST
@@ -156,7 +142,7 @@ sudo ./scripts/development-overlay rollback --manifest MANIFEST
 
 Enrollment records installed artifacts; it does not query or load the module.
 After a separately authorized load, query the module and require compatibility ID
-the value defined for the selected route by the canonical runtime binding for the selected route. If an existing
+the value defined for the selected route by the canonical compatibility header. If an existing
 current-source installation reports another identifier, keep output inhibited, remove
 its enrollment using the removal command in that enrollment record, perform the
 guarded same-version replacement, and enroll the current installation. Do not
@@ -194,60 +180,6 @@ destinations are available for this development installation, preserve required
 prior bytes separately, and recheck ownership and unchanged content before each
 effect. Changed, shared or ambiguous state needs investigation instead. Do not
 use these helpers to bypass the guarded package or runtime lifecycle.
-
-## Passive exact-source route manager
-
-For an exact-source `Experimental` installation, install the route manager from
-a clean, exact Git checkout without replacing package-owned files:
-
-```sh
-sudo ./scripts/development-route-manager install \
-  --source /absolute/clean/checkout \
-  --module-manifest /absolute/module/DEVELOPMENT_MANIFEST.json \
-  --kernel "$(uname -r)" --route gpio4
-sudo ./scripts/development-route-manager adopt-current-boot
-sudo ./scripts/development-route-manager status
-```
-
-After separately reviewing teardown of that exact binding:
-
-```sh
-sudo ./scripts/development-route-manager rollback-adoption
-sudo ./scripts/development-route-manager rollback
-```
-
-The installer copies the executable and module manifest below
-`/opt/rp1-gpclk-dkms-development/COMMIT`, records their separate source
-commits and hashes, and activates only a drop-in below `/etc/systemd/system`.
-The package executables and unit fragment remain unchanged. Installation alone
-is reported as `deployed-awaiting-current-boot-adoption`, not ready. The
-installer preserves a validated terminal `rolled-back` prior record under
-the same root-owned development state directory and binds its path and digest
-into the current record. Active, malformed, altered, or archive-colliding prior
-state fails closed.
-The explicit adoption operation records the observed boot ID, complete boot
-configuration digest, configured and active route, executable and manifest
-identities, kernel, UAPI, and compatibility identity in a root-owned mode 0600
-record. Passive `QUERY` reports `bootOwnership: current` only while every bound
-field still matches and no route transaction is pending. A reboot, configuration
-change, route disagreement, artifact replacement, or missing record fails
-closed. Completed journals never substitute for current adoption.
-
-The same `source-development` `QUERY` returns its authenticated runtime observations
-under `state.safety`: `endpointOwned` confirms the root-owned mode 0600
-character endpoint, `endpointOpen` reports whether a process currently holds
-it, `outputInhibited` reports the immutable module load switch, and `services` records
-the bounded service observations. These fields are observations for the
-consuming policy; they do not acquire the endpoint or authorize output.
-
-This integration
-accepts only passive `query`; every route mutation remains subject to the
-packaged identity contract. Status authenticates systemd resolution, package
-file preservation, the module binding, selected route, endpoint closure, and
-the passive socket response. Rollback removes only the recorded integration
-files and restores packaged unit resolution. None of these operations opens
-the endpoint, reloads the module, changes the route, enables output, or creates
-a qualification claim.
 
 ## Removal and rollback
 

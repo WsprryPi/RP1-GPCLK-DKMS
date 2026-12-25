@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Product identity and strict SemVer; independent of interface format versions.
 
-The source header is authoritative. Packages and runtime bundles carry an exact
+The source header is authoritative. Packages carry an exact
 copy next to this helper, so retained tools never consult a newer checkout.
 """
 from pathlib import Path
@@ -10,7 +10,6 @@ import re
 import subprocess
 
 REPOSITORY = 'WsprryPi/RP1-GPCLK-DKMS'
-REPOSITORY_ID = 1334244961
 LIFECYCLE = 'passive-dkms-v1'
 PACKAGE = 'rp1-gpclk-dkms'
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?')

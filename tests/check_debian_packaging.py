@@ -109,15 +109,9 @@ class Tests(unittest.TestCase):
                     architecture.return_value = 'arm64'
                 self.assertEqual(guard.policy(root, guard.regular), 'eligible')
                 guard.marker(root, 'clear')
-                record = root/'var/lib/wsprrypi-apt/enrollment.json'
-                for choice, result in [('disabled', 'inactive'), ('auto', 'eligible'), ('preserve', 'eligible')]:
-                    record.write_text('{"rp1":"'+choice+'"}')
-                    self.assertEqual(guard.policy(root, guard.regular), result)
-                for invalid in ('[]', '{}', '{"rp1":"none"}', '{"rp1":"disabled","rp1":"auto"}'):
-                    record.write_text(invalid)
-                    with self.assertRaises(ValueError):
-                        guard.policy(root, guard.regular)
-                record.unlink()
+                record.write_text('unrelated invalid data')
+                with patch.object(guard, 'policy_bytes', side_effect=AssertionError):
+                    self.assertEqual(guard.policy(root, guard.regular), 'eligible')
                 marker = root/'etc/rp1-gpclk-dkms/disable-dkms'
                 marker.parent.mkdir(parents=True)
                 marker.touch()
@@ -200,8 +194,6 @@ class Tests(unittest.TestCase):
         rules = (ROOT/'debian/rules').read_text()
         self.assertIn('override_dh_installsystemd:', rules)
         self.assertNotIn('dh_installsystemd --', rules)
-        for name in ('rp1-gpclk-route-manager.socket', 'rp1-gpclk-route-manager@.service'):
-            self.assertEqual(sources['usr/lib/systemd/system/'+name], 'systemd/'+name)
         self.assertIn('dh_builddeb -- -Zgzip -z9 --threads-max=1', (ROOT/'debian/rules').read_text())
         self.assertFalse(any(p.startswith(('boot/', 'etc/', 'dev/', 'lib/modules/')) for p in sources))
 
@@ -212,7 +204,7 @@ class Tests(unittest.TestCase):
                           'dtoverlay', '/boot/', 'gpioset'):
                 self.assertNotIn(token, text)
         self.assertIn('package_preflight.py configure', (ROOT/'debian/rp1-gpclk-dkms.postinst').read_text())
-        self.assertIn('package_preflight.py remove', (ROOT/'debian/rp1-gpclk-dkms.prerm').read_text())
+        self.assertIn('action=remove', (ROOT/'debian/rp1-gpclk-dkms.prerm').read_text())
 
     def test_guard_preserves_inactive_and_foreign_state(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(guard, 'OWNER_UID', os.getuid()):
@@ -221,7 +213,7 @@ class Tests(unittest.TestCase):
             for name in ('sys/module/rp1_gpclk_dkms', 'sys/module/rp1_route_controller',
                          'dev/rp1-gpclk', 'etc/rp1-gpclk-dkms/runtime-controller.json',
                          'var/lib/rp1-gpclk-dkms/runtime-admin',
-                         'etc/systemd/system/wsprrypi.service.d/90-rp1-route-inhibit.conf'):
+                         'var/lib/rp1-gpclk-dkms/provider-installation.json'):
                 path = root/name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'foreign')
@@ -309,7 +301,7 @@ class Tests(unittest.TestCase):
     def test_pre_unpack_rejects_foreign_or_modified_files(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(guard, 'OWNER_UID', os.getuid()):
             root = Path(directory).resolve()
-            target = root/'usr/sbin/rp1-gpclk-route-manager'
+            target = root/'usr/sbin/rp1-route'
             target.parent.mkdir(parents=True)
             target.write_bytes(b'foreign administrator bytes')
             with self.assertRaisesRegex(ValueError, 'foreign package payload'):

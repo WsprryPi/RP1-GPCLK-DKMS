@@ -102,36 +102,71 @@ out:
 	return valid;
 }
 
-int rp1_route_consumer_attach(void)
-{
-	int ret = 0;
+static const struct rp1_route_ops *client;
+static unsigned int opens;
 
-	/* OF notification may trigger probe/module work during an overlay syscall.
-	 * Never wait recursively on a controller operation in that path.
-	 */
+/* Package inspection must never open either device. */
+static int active_route_get(char *buf, const struct kernel_param *kp)
+{
+	int ret;
+
 	if (!mutex_trylock(&route_lock))
 		return -EBUSY;
-	if (consumer || state.fault || state.id <= 0)
-		ret = -EPERM;
+	if (!client || state.fault || consumer != (state.id > 0))
+		ret = -EIO;
 	else
-		consumer = true;
+		ret = sysfs_emit(buf, "%u\n", state.route);
 	mutex_unlock(&route_lock);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(rp1_route_consumer_attach);
 
-void rp1_route_consumer_detach(bool cleanup_failed)
+static const struct kernel_param_ops active_ops = { .get = active_route_get };
+module_param_cb(active_route, &active_ops, NULL, 0444);
+
+int rp1_route_register(const struct rp1_route_ops *ops, const char *pair)
+{
+	int ret = 0;
+
+	mutex_lock(&route_lock);
+	if (client || state.id || state.fault || strcmp(pair, RP1_PAIR))
+		ret = -EINVAL;
+	else
+		client = ops;
+	mutex_unlock(&route_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(rp1_route_register);
+
+void rp1_route_unregister(void)
 {
 	mutex_lock(&route_lock);
-	consumer = false;
-	if (cleanup_failed) {
-		consumer_fault = true;
-		state.fault = 1;
-		state.error = -EIO;
-	}
+	client = NULL;
 	mutex_unlock(&route_lock);
 }
-EXPORT_SYMBOL_GPL(rp1_route_consumer_detach);
+EXPORT_SYMBOL_GPL(rp1_route_unregister);
+
+/* misc_open holds misc_mtx. Never wait against misc_deregister. */
+bool rp1_route_open(void)
+{
+	bool ready;
+
+	if (!mutex_trylock(&route_lock))
+		return false;
+	ready = consumer && !state.fault && opens != UINT_MAX;
+	if (ready)
+		opens++;
+	mutex_unlock(&route_lock);
+	return ready;
+}
+EXPORT_SYMBOL_GPL(rp1_route_open);
+
+void rp1_route_close(void)
+{
+	mutex_lock(&route_lock);
+	opens--;
+	mutex_unlock(&route_lock);
+}
+EXPORT_SYMBOL_GPL(rp1_route_close);
 
 static long route_ioctl(struct file *file, unsigned int command, unsigned long arg)
 {
@@ -163,10 +198,15 @@ static long route_ioctl(struct file *file, unsigned int command, unsigned long a
 			ret = -ESTALE;
 			goto out;
 		}
-		if (consumer || consumer_fault || generation == U64_MAX ||
+		if (!client || opens || consumer_fault || generation == U64_MAX ||
 		    (request.operation == RP1_ROUTE_APPLY && (state.id || state.fault)) ||
 		    (request.operation == RP1_ROUTE_REMOVE && state.id <= 0)) {
 			ret = -EBUSY;
+			goto out;
+		}
+		if (request.operation == RP1_ROUTE_APPLY &&
+		    !try_module_get(client->owner)) {
+			ret = -ENODEV;
 			goto out;
 		}
 		if (!pinned) {
@@ -186,7 +226,24 @@ static long route_ioctl(struct file *file, unsigned int command, unsigned long a
 				ret = of_overlay_fdt_apply(gpio20_dtbo, sizeof(gpio20_dtbo), &id, NULL);
 			if (!ret && id <= 0)
 				ret = -EIO;
+			if (!ret)
+				ret = client->start();
+			if (ret)
+				module_put(client->owner);
+			else
+				consumer = true;
 		} else {
+			if (consumer) {
+				ret = client->stop();
+				consumer = false;
+				module_put(client->owner);
+				if (ret) {
+					consumer_fault = true;
+					rp1_route_result(&state, state.route, state.id, ret);
+					ret = 0;
+					goto report;
+				}
+			}
 			route = state.route;
 			id = state.id;
 			ret = of_overlay_remove(&id);
@@ -203,6 +260,7 @@ static long route_ioctl(struct file *file, unsigned int command, unsigned long a
 		 */
 		ret = 0;
 	}
+report:
 	result.session = session;
 	result.generation = generation;
 	result.overlay_id = state.id;
@@ -250,5 +308,5 @@ static void __exit route_exit(void)
 module_init(route_init);
 module_exit(route_exit);
 MODULE_LICENSE("Dual MIT/GPL");
-MODULE_DESCRIPTION("Experimental clock-disabled RP1 route administrator");
+MODULE_DESCRIPTION("RP1 route administrator");
 MODULE_VERSION(RP1_GPCLK_MODULE_VERSION);

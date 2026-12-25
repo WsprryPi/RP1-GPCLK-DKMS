@@ -85,7 +85,6 @@ if [ "$policy" = unsupported ]; then
 fi
 if [ "$policy" = unsupported ] || [ "$policy" = inactive ]; then
     test ! -e /etc/rp1-gpclk-dkms/disable-dkms
-    test ! -e /var/lib/wsprrypi-apt/enrollment.json
     apt-get install --no-install-recommends -y "$candidate"
     test "$(python3 -I /usr/libexec/$provider/package_preflight.py policy)" = inactive
     python3 -I /usr/libexec/$provider/package_preflight.py installed

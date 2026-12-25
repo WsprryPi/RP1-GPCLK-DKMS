@@ -28,15 +28,8 @@ Both overlays remain inactive:
 Systemd unit files are staged directly as data; no systemd debhelper lifecycle
 generator is invoked.
 
-The package installs the route executor at `/usr/sbin/rp1-gpclk-route-manager`
-and a matching `/usr/libexec/rp1-gpclk-dkms/rp1-gpclk-route-manager`, its versioned
-schema, consumer documentation, read-only package preflight, explicit module-index verification and disabled socket
-and service template. It creates the `rp1-gpclk-route` group if absent. It does
-not enroll application accounts, create runtime bindings/journals, enable or
-start a socket, reload systemd, or copy overlays into `/boot`. Firmware-overlay
-installation and any route selection remain separately authorized operations.
-Runtime tools, private overlays/UAPIs and the WsprryPi companion remain part of
-explicit runtime deployment, not package-install effects.
+The package installs `/usr/sbin/rp1-route`, package guards, signature and
+index verification, deferred detection and the [boot unit](../contracts/runtime-update.md).
 
 The generated installation manifest inventories every data member, including
 directories, modes and SHA-256. Provenance independently records root ownership,
@@ -46,20 +39,18 @@ No application source or qualification harness is packaged.
 ## Prerequisites and passive lifecycle
 
 The package requires a supported DKMS installation, Python, OpenSSL,
-device-tree-compiler, zstd and adduser. The DKMS bound limits native helper behavior
-to the reviewed lifecycle family; older or newer families require explicit
-compatibility review rather than silently inheriting passive-install claims. Before
+device-tree-compiler and zstd. Native DKMS must support the package build,
+signing and removal hooks. Check the expanded maintainer scripts before
 installation, external orchestration supplies exact stock Raspberry Pi headers
 for the required kernels. `BUILD_EXCLUSIVE_KERNEL` uses standard exclusion
 behavior for kernels outside `+rpt-rpi-2712` and `+rpt-rpi-v8`; it is a build-scope
 filter, not qualification. Configuration builds every eligible installed header
 tree rather than only the running/newest pair.
 
-Pre-unpack checks reject loaded provider modules, symlinked/foreign payloads and
-changed installed package files. Before DKMS effects, preflight requires absent
-provider endpoints, routes, runtime/development journals and owned application
-inhibitors. Unknown boot includes or existing firmware route nodes require
-administrator review. DKMS configuration must be static and use canonical trees;
+Preflight rejects foreign files, unverified loaded state, stale firmware
+routes, unsafe includes and legacy ownership. Removal requires unloaded modules.
+
+DKMS configuration must be static and use canonical trees;
 nonempty `modprobe_on_install`, `post_transaction` or `symlink_modules`, and
 package-specific override files, are refused. Even the string `false` is
 nonempty to DKMS. Dynamic configuration is not executed by the guard.
@@ -72,8 +63,7 @@ Unrecognized signing mechanisms need separate review. See [signing](signing.md).
 
 Installation never selects a route, loads either module, applies an overlay,
 changes boot files, operates a service, opens an endpoint or submits output.
-Output is unavailable because neither provider module is loaded and no route
-is selected. This does not change the immutable production load-time default.
+A compatible running pair can remain active during disk changes.
 
 ## Transitions, removal and rollback
 

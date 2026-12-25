@@ -101,8 +101,8 @@ class Tests(unittest.TestCase):
             header.write_text(text)
             shutil.copyfile(ROOT/'dkms.conf', root/'dkms.conf')
             result = subprocess.run([sys.executable, '-c',
-                'import json,version_identity as v,package_stage as p,runtime_binding as b; '
-                'print(json.dumps([v.VERSION,v.DEBIAN,v.DEB,b.PRODUCT_VERSION,b.COMPATIBILITY,p.render_dkms(open("dkms.conf").read())]))'],
+                'import json,version_identity as v,package_stage as p; '
+                'print(json.dumps([v.VERSION,v.DEBIAN,v.DEB,v.VERSION,v.COMPATIBILITY,p.render_dkms(open("dkms.conf").read())]))'],
                 cwd=root, env={**os.environ, 'PYTHONPATH': str(root/'scripts'), 'PYTHONDONTWRITEBYTECODE':'1'},
                 capture_output=True, text=True, check=True)
             value = json.loads(result.stdout)

@@ -19,7 +19,7 @@ ROWS = '''
 7 foreign-state foreign-dkms-@PRODUCT_VERSION@
 8 foreign-state foreign-dkms-9.9.9
 9 foreign-state refuse-DEVELOPMENT_MANIFEST
-10 foreign-state refuse-rp1-gpclk-dkms-installation
+10 foreign-state refuse-provider-installation
 11 foreign-state refuse-foreign
 12 foreign-state refuse-runtime-controller
 13 foreign-state refuse-drifted-reinstall
@@ -169,7 +169,7 @@ def command_is(case_id, step):
     if number == 19:
         prefix = ['sh', '/tmp/old-control/preinst', 'upgrade', f'{DEBIAN}']
     elif number in (68, 69):
-        prefix = ['in-process', 'runtime_deployment.Files.prune_removed_directories']
+        prefix = ['in-process', 'package_preflight.check']
     elif number == 3:
         prefix = ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall']
     elif number in (28, 29, 30, 31):
@@ -221,7 +221,7 @@ def attribute(value):
     if scenario == 'unpack-recovery':
         require([step['stage'] for step in steps] == ['interrupted-before-configure', 'recover-configure', 'purge'], 'unpack recovery stages differ')
     final = {'clean-cycle': 'final-purge', 'foreign-state': 'purge-restored-fixture',
-             'packaged-runtime-baseline': 'purge-after-runtime-retirement',
+             'packaged-runtime-baseline': 'purge-after-payload-check',
              'predecessor': 'purge', 'compression-signing': 'remove-.ko.zst'}
     if scenario != 'header-profiles':
         require(steps[-1]['stage'] == final.get(scenario, 'purge') and steps[-1]['exitStatus'] == 0

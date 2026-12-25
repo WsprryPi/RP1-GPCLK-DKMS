@@ -25,7 +25,8 @@
     "operation": {
       "enum": [
         "configure",
-        "remove"
+        "remove",
+        "upgrade"
       ]
     },
     "results": {

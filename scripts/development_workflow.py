@@ -109,7 +109,7 @@ def tool(name: str, required: bool = True) -> str | None:
 def tool_inventory() -> dict[str, str | None]:
     result = {}
     for name in ("dkms", "modprobe", "modinfo", "depmod", "rmmod", "make", "cc", "gcc",
-                 "sha256sum", "xz", "zstd", "systemctl", "dtoverlay", "dtc", "cpp"):
+                 "sha256sum", "xz", "zstd", "dtoverlay", "dtc", "cpp"):
         result[name] = tool(name, False)
     return result
 
@@ -584,10 +584,8 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
         print_mutation_identity(requested)
         destination = root_path(f"/usr/src/{PACKAGE}-{version}")
         if predecessor is not None:
-            if root_path(f"/sys/module/{CANONICAL_MODULE}").exists():
-                run([tools["modprobe"], "-r", CANONICAL_MODULE], log=evidence / "module-unload-for-replace.log")
-            if root_path(f"/sys/module/{CONTROLLER_MODULE}").exists():
-                run([tools["modprobe"], "-r", CONTROLLER_MODULE], log=evidence / "controller-unload-for-replace.log")
+            if any(root_path(f"/sys/module/{n}").exists() for n in (CANONICAL_MODULE, CONTROLLER_MODULE)):
+                raise Failure("loaded module blocks development replacement")
             run([tools["dkms"], "remove", "-m", PACKAGE, "-v", predecessor.name[len(PACKAGE)+1:], "--all"], log=evidence / "dkms-remove.log")
             if predecessor.exists(): shutil.rmtree(predecessor)
         rollback["workflowCreatedFiles"].append(str(destination))
@@ -659,10 +657,9 @@ def lifecycle_action(action: str, manifest_path: pathlib.Path, output_inhibit: i
     if action == "status": return lifecycle_status(manifest_path)
     require_root(); print_mutation_identity(kernel, module["installedPath"])
     modprobe, depmod = tool("modprobe"), tool("depmod")
-    if action in {"load", "reload"}:
+    if action == "load":
         if kernel != platform.release(): raise Failure("requested module kernel is not running")
-        if action == "reload" and loaded: run([modprobe or "modprobe", "-r", CANONICAL_MODULE])
-        elif loaded: raise Failure("module is already loaded; use reload")
+        if loaded: raise Failure("module is already loaded")
         run([depmod or "depmod", "-a", kernel])
         inhibited = 1 if output_inhibit is None else int(output_inhibit)
         run([modprobe or "modprobe", CANONICAL_MODULE, f"output_inhibit={inhibited}"])
@@ -953,7 +950,7 @@ def parser_for(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--manifest", type=pathlib.Path, required=True); parser.add_argument("--route", choices=ROUTES, required=True)
         parser.add_argument("--kernel", required=True); parser.add_argument("--remove", action="store_true")
     elif command == "development-module":
-        parser.add_argument("action", choices=("load","reload","status","unload")); parser.add_argument("--manifest", type=pathlib.Path, required=True)
+        parser.add_argument("action", choices=("load","status","unload")); parser.add_argument("--manifest", type=pathlib.Path, required=True)
         parser.add_argument("--output-inhibit", type=int, choices=(0,1), default=1)
     elif command in {"development-status", "development-endpoint"}:
         parser.add_argument("--manifest", type=pathlib.Path, required=True); parser.add_argument("--json", action="store_true")

@@ -32,13 +32,9 @@ def payload_sources(root=ROOT):
         'usr/libexec/rp1-gpclk-dkms/package_preflight.py': 'scripts/package_preflight.py',
         'usr/libexec/rp1-gpclk-dkms/package_indices.py': 'scripts/package_indices.py',
         'usr/libexec/rp1-gpclk-dkms/package_signatures.py': 'scripts/package_signatures.py',
-        'usr/libexec/rp1-gpclk-dkms/rp1-gpclk-route-manager': 'scripts/rp1-gpclk-route-manager.py',
-        'usr/sbin/rp1-gpclk-route-manager': 'scripts/rp1-gpclk-route-manager.py',
-        f'usr/share/rp1-gpclk-dkms/{VERSION}/rp1-gpclk-route-manager.schema.json': 'schema/rp1-gpclk-route-manager.schema.json',
-        'usr/share/doc/rp1-gpclk-dkms/route-manager.md': 'engineering/contracts/route-manager.md',
+        'usr/lib/systemd/system/rp1-gpclk-boot.service': 'systemd/rp1-gpclk-boot.service',
+        'usr/sbin/rp1-route': 'scripts/rp1_route.py',
     })
-    for name in ('rp1-gpclk-route-manager.socket', 'rp1-gpclk-route-manager@.service'):
-        result['usr/lib/systemd/system/'+name] = 'systemd/'+name
     for route in ('gpio4', 'gpio20'):
         name = 'rp1-gpclk-'+route+'.dtbo'
         result['usr/lib/rp1-gpclk-dkms/overlays/'+name] = 'debian/build/'+name
@@ -74,7 +70,7 @@ def stage(destination):
         if (ROOT/source).is_symlink():
             raise ValueError('package source symlink')
         shutil.copyfile(ROOT/source, path)
-        path.chmod(0o644 if target.endswith('/version.h') else 0o755 if target.endswith(('/rp1-gpclk-route-manager','/rp1-gpclk-dkms-detect')) or
+        path.chmod(0o644 if target.endswith('/version.h') else 0o755 if target.endswith(('/rp1-route','/rp1-gpclk-dkms-detect')) or
                    target.startswith('usr/libexec/rp1-gpclk-dkms/') else 0o644)
     dkms = destination/f'usr/src/rp1-gpclk-dkms-{VERSION}/dkms.conf'
     dkms.write_text(render_dkms((ROOT/'dkms.conf').read_text()))

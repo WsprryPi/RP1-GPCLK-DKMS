@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Load the neutral RP1 clock pair at boot
+After=local-fs.target rp1-gpclk-dkms-detect.service
+ConditionPathExistsGlob=/lib/modules/%v/updates/dkms/rp1_gpclk_dkms.ko*
+ConditionPathExists=!/sys/module/rp1_gpclk_dkms
+ConditionPathExists=!/sys/module/rp1_route_controller
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/bin/python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py boot
+ExecStart=/usr/sbin/modprobe --use-blacklist rp1_gpclk_dkms

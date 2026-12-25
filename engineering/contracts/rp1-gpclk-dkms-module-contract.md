@@ -61,7 +61,7 @@ authorization, or qualification by themselves.
 - physical-backend selection and fail-closed product policy;
 - persisted `GPIO4` or `GPIO20` selection;
 - scheduling and application integration;
-- installation orchestration for explicitly compatible tagged releases;
+- selecting a compatible authenticated driver when required by the application;
 - operator warnings, diagnostics, authorization workflow, and recovery; and
 - product qualification and release decisions.
 
@@ -160,7 +160,7 @@ topology before publishing an endpoint. With neither overlay there are zero
 matching nodes and no endpoint; with exactly one overlay there is exactly one
 candidate node. Overlay order can never silently select a last-applied route.
 
-The module owns bounded discovery of that endpoint. Initialization requires
+The module owns bounded discovery of that endpoint. For the packaged pair, discovery occurs on APPLY. Startup requires
 exactly one matching node and rejects zero, duplicate, disabled, malformed,
 ambiguous, conflicting, or inconsistently populated nodes. A platform device
 already created by the kernel is preferred and must be bound to this driver.
@@ -243,10 +243,10 @@ Open-file, platform-device, DMA callback, unbind, overlay, and module lifetimes
 are explicit. Managed allocation does not replace reference counting or a
 dead-state transition.
 
-Module initialization registers platform-device removal observation before
+Route startup registers platform-device removal observation before
 the platform driver, discovers or creates the endpoint, and publishes success
 only after the device is bound. Failure unwinds in strict reverse order.
-Module exit detaches its ownership record, unregisters any still-owned created
+Route teardown detaches its ownership record, unregisters any still-owned created
 device so `remove()` can quiesce it, unregisters the driver, and finally
 unregisters removal observation. External removal of a created device clears
 the ownership record before its storage can be released. Creation holds a
@@ -321,41 +321,11 @@ compatibility-ID components.
 
 ## Packaging and administration
 
-The [public provider lifecycle](provider-lifecycle.md) owns provider identity,
-installation transitions, native lifecycle orchestration, recovery, and removal.
-Applications select authenticated inputs, declare consumer interfaces, invoke
-opaque provider plans, and retain their own application policy and file ownership.
-Product SemVer is data derived from the canonical header; accepted UAPI hashes,
-capabilities, limits, and authenticated provenance govern consumer compatibility.
-
-The Debian package owns its declared source for both modules, inactive overlay
-files, passive package guard, packaged route executor, schema and disabled units. Standard `dpkg`, `dh-dkms`, and DKMS mechanisms own package lifecycle.
-Installation refuses to overwrite foreign files. Removal deletes only files
-whose identity and ownership remain attributable to the package.
-
-The package also owns a versioned application-facing
-route executor, its JSON schema, and consumer documentation. The executor owns
-only its delimited managed route block and attributable journals below
-`/var/lib/rp1-gpclk-dkms/route-transactions`. It keeps saved/configured and
-post-boot active routes separate, rejects ambiguous ownership, and exposes no
-qualification-plan interface. Package installation remains route-neutral and
-does not create runtime state.
-
-Active-runtime replacement requires the incoming provider's [runtime update procedure](runtime-update.md). For 2.0.6, the only supported older active releases are 2.0.0, 2.0.1, 2.0.2, 2.0.3, 2.0.4, and 2.0.5 with their exact source identities. Retirement does not authorize loading older modules or bypassing the separate package preflight. Direct 1.x transitions remain unsupported.
-
-The [package transition contract](../operations/package-lifecycle.md) requires
-read-only preflight before the package manager, exact inactive ownership, complete
-payload identity and native DKMS/cache agreement. Exact package repeats converge
-without forced module removal. Compatible passive packages support upgrades;
-unknown repository or lifecycle state is refused without adoption. Forward
-release updates retain the predecessor receipt but do not require downloading
-the outgoing package from a possibly replaced release URL; native removal
-verifies the installed payload. No automatic package downgrade is performed.
-Downgrade recovery removes the successor before exact retained predecessor
-reinstall. [Version identity](versioning.md) defines source-derived identities,
-SemVer precedence, Debian ordering, payload conflicts, and upgrade eligibility. No package transition restores runtime sessions,
-application state or qualification. Native kernel hooks remain distribution-owned;
-external orchestration must retain the documented preflight and state audits.
+[Driver ownership](provider-lifecycle.md) separates Debian packaging, DKMS,
+boot activation and [route control](route-manager.md). The [package lifecycle](../operations/package-lifecycle.md)
+requires verified ownership and the [version policy](versioning.md). The
+[update contract](runtime-update.md) permits compatible resident modules to
+remain in use. Ordinary updates never replace them in memory.
 
 Signing keys and trust enrollment are administrator-owned. No private key is
 distributed or created as a silent installation side effect. Signing proves
@@ -372,42 +342,13 @@ state is visibly `source-development` and at most `Experimental`; it cannot
 create release metadata, satisfy release compatibility, or establish product
 or RF qualification. The canonical module name remains `rp1_gpclk_dkms`.
 
-The exact-source route-manager lifecycle is likewise package-independent. It
-must preserve Debian-owned executables and unit fragments, use a reversible
-administrator drop-in, bind userspace and module source identities separately,
-and expose only passive query while active. Successful deployment or query is
-not execution authorization or qualification.
-
-Where `source-development` consumers require current boot ownership, deployment
-alone is insufficient. A separate attributable adoption record must bind the
-current boot and configuration digest to exact route, userspace, module,
-kernel, UAPI, and compatibility identities. Package ownership and completed
-journals do not establish that current proof.
-
-While that exact-source binding is active, passive query also returns a nested
-`state.safety` snapshot containing authenticated endpoint ownership, endpoint
-open state, the observed immutable `output_inhibit` value, and bounded service
-states. The snapshot remains observational and cannot acquire the endpoint,
-change the module gate, or authorize an operation.
+Exact-source development and package ownership cannot overlap.
 
 ## Validation
 
-The [runtime controller](runtime-controller.md) is a separate administrative
-implementation using exported stock-kernel overlay APIs.
-It owns overlay IDs and error results, interlocks the consumer's module lifetime,
-and supplies concrete route administration and same-boot crash recovery. Test
-workflows load the consumer with `output_inhibit=1`; production loads the default
-output-capable module only while the application is inhibited and restores the
-captured application state after the transition. Digest-bound route plans protect
-the administrative transaction but are not kernel execution credentials. It
-adds a separate administrative UAPI, not transmission commands. Offline tests
-do not establish target qualification; applicable external evidence remains
-separately identified and scoped. Deployment and hardware tests remain separately
-authorized gates.
-
-A bounded read-only inventory collector does not provide a write adapter or
-deployment path. Snapshot observations and offline tests do not establish
-exclusion, post-removal success, kernel lifetime safety, or hardware readiness.
+The [runtime controller](runtime-controller.md) owns overlay operations.
+Test with output_inhibit=1 under separate target authorization. Validate
+[output admission and shutdown](runtime-output.md) independently of packaging.
 
 The canonical [userspace interface](uapi.md) includes passive snapshots and
 root-only execution authority. The passive snapshot exposes presence and tri-state
@@ -458,12 +399,9 @@ retain prerelease ordering.
 
 The [release preparation procedure](../operations/release-candidate.md) defines
 exact clean-source builds, inventories, checksums, and independent reconstruction.
-The [first-install APT command](provider-lifecycle.md#first-install-apt-release-interface) ships separately from the package for pre-unpack admission and verified neutral activation.
-
-The package owns both interlocked modules; neither is loaded at installation. Both route overlays
-remain inactive under `/usr/lib`. Package operations do not modify boot routes
-or operate services. Native helper compatibility is checked against the package preflight policy;
-unknown signing mechanisms require review and fail closed.
+The package owns both modules, inactive overlays and boot unit. Installation
+does not load modules, operate services or select a route. Unknown signing
+mechanisms fail closed.
 
 Ordinary editable GitHub releases are supported. Release immutability, tag/asset
 locks, required attestations, and equivalent permanent publication restrictions
@@ -472,121 +410,6 @@ metadata only, with `published: false`; actual publication requires separate
 user authorization and independent source/download verification. The first
 stable release requires an explicit user readiness decision.
 
-WsprryPi consumes only explicitly selected, compatible, verified provider source
-or a separately published release, never the moving default branch for production.
-Automatic release selection includes published prereleases and uses SemVer
-precedence; a final version sorts above prereleases of the same version.
-Module and application reviews, commits, releases, and acceptance remain separate.
-Retain origin tags required for public release hosting and source verification;
-removing an unused local tag does not remove the origin ref. See the
-[provider lifecycle contract](provider-lifecycle.md#release-tags-and-public-availability).
-No old release or externally owned qualification bundle qualifies changed source.
+Consumers verify authenticated artifacts and running interfaces independently.
 See [qualification boundaries](../operations/qualification-metadata.md).
-
-### Opt-in runtime management integration
-
-The [runtime manager workflow](../operations/runtime-manager-workflow.md) uses a
-separate runtime profile on the existing privileged socket. It binds the complete
-runtime inventory, serializes deployment and route effects, preserves removal
-errors and ownership, and restores application availability after successful switching
-through the [application restoration contract](runtime-application-restoration.md).
-Failed or unresolved transactions retain owned inhibition. This runtime
-profile does not change the packaged compatibility contract, transmission UAPI,
-release status, or hardware qualification. Application/browser adaptation remains
-owned and reviewed in WsprryPi.
-
-The runtime profile distinguishes fail-closed `recover` from operator-intended
-`remove`. Recovery always ends route-neutral and application-inhibited. Removal
-may restore the captured service intent only after the same recovery transaction
-proves an exact neutral controller, absent consumer route, disabled output, and
-matching durable evidence. It never starts a service that was previously stopped
-or administrator-masked.
-
-Runtime-owned routes can use the canonical operation lease through the
-[application reconciliation extension](runtime-output.md). Application output
-stays inhibited during reconciliation; this does not add qualification or
-change the kernel ownership contract.
-
-The canonical installer-facing entry point for this profile is
-`/usr/lib/rp1-gpclk-dkms/runtime_provider.py`. Its versioned JSON contract
-classifies the aggregate state as `absent`, `deployment_required`,
-`activation_required`, `neutral_ready`, `exact_ready`, `recovery_required`, or
-`conflict`. Readiness binds the exact source commit,
-product and route compatibility identities, kernel, both modules and build notes,
-both UAPIs, both runtime overlays, runtime tools and schema, systemd units and
-drop-in, the single [application companion](runtime-application-restoration.md#companion-identity) supplied by the station owner, deployment binding, journals, endpoints,
-socket, selected route, application restoration, and passive output state.
-`exact_ready` is unavailable unless the active route is singular and aligned,
-the application restoration is terminal and safe, both endpoints and the socket
-are attributable, the consumer endpoint is closed, and passive UAPI state proves
-`output_inhibit=0`, `executionAuthorized=false` from matching absent owner and
-lease observations, operational resource readiness, and stable clock/GPIO/DMA
-quiescence. Unknown or mixed identity fails closed.
-
-The facade composes the existing deployment and route-manager implementations;
-it is not a competing manager. Filesystem deployment and route selection remain
-separate digest-bound operations. Between them, `activation-plan` and
-`activation-ensure` establish only the exact controller and manager socket in a
-zero-route state, then restore the application according to its captured service
-intent. The consumer remains unloaded and `/dev/rp1-gpclk` remains absent.
-
-Neutral activation ensures the persistent `rp1-gpclk-route` system group exists before starting the manager socket, including installations performed without Debian package configuration. An existing group is reused without changing membership or its numeric identity. Inspection and planning do not create accounts. Recovery and removal retain the group, as with the Debian package lifecycle.
-
-Activation completion verifies the captured application restoration intent.
-Later passive neutral readiness accepts a stable start, stop, or restart of the
-bound application service while retaining the exact neutral hardware and
-activation evidence. Route preflight separately validates the current service
-and application state before selecting a route.
-Neutral activation is neither route selection nor transmission eligibility.
-None of these operations authorizes output. Exact repeated execution is
-idempotent. A same-boot completed route remains attributable to its neutral
-activation only when the binding, boot, controller session, increasing
-generation, route transaction, manager response, and restored application
-journal form one exact chain. If that route is subsequently recovered to a
-nonzero neutral controller generation, the facade reports `recovery_required`
-instead of a generic conflict only when the digest-bound activation recovery
-planner validates the complete same-boot route, manager, and application
-journal chain. An exact operator-requested removal is the narrow exception:
-after its matching neutral application restoration is terminal and the current
-service state, controller, journals, endpoints, socket, artifacts, boot, and
-binding still agree, the facade reports `neutral_ready` and permits a new
-read-only route plan. The manager revalidates the completed removal and live
-service state during preflight before a reviewed route digest can be produced.
-A completed prior-boot neutral activation may be superseded only
-after its exact evidence, any coherent terminal route journal set, and the
-inactive current-boot state are validated and the application is inhibited.
-Normal reboot activation requires the full terminal chain, not the partial
-suffix permitted by explicit migration. Its reviewed digest binds prior-boot
-route evidence and current application intent; a durable `reboot-prepare`
-checkpoint precedes inhibition and dependency-ordered retirement. Exact retries
-retain that intent, and the new controller session must differ from the prior
-boot. WsprryPi must separately orchestrate activation and its persisted route
-through the public facade. Provider readiness alone does not implement normal
-application startup recovery.
-Candidate-owned retirement binds every present journal and application-owned
-idle override by digest, removes that override while ownership remains proven,
-and removes dependent journals before activation evidence so interruption is retryable. A
-pending deployment, activation, controller
-fault, incomplete route journal, or failed application restoration is reported as `recovery_required`;
-foreign, substituted, mixed, unsafe, open, or contradictory state is `conflict`.
-During an exact inverse deployment, a same-boot `recovered-inhibited` route
-journal chain may likewise be retired after the modules, endpoints, manager
-socket, and application are all verified inactive and inhibited. This remains
-retryable when the recovered activation journal is archived or an interrupted
-retirement has removed only an ordered prefix of dependent journals.
-Applications use the versioned [update preparation contract](runtime-update.md)
-for provider recovery and inverse deployment. The provider binds current application intent before disrupting service and retains that capture across retries through verified restoration. Inhibition without a verified update checkpoint blocks automatic recovery. The retained deployment continues to identify the inverse file operation. The provider interprets sessions,
-generations, journals and interrupted removal; applications retain version
-selection, installation provenance, configuration and service orchestration.
-The update contract also exposes a provider-validated installation receipt.
-Removal-only update preparation can retire an exact inactive deployment bound
-to a previous kernel. It verifies the retained kernel module artifacts and
-inverse deployment without loading modules; activation continues to require
-the current kernel. Missing old-kernel recovery inputs remain a refusal.
-The source-development manager remains passive-query-only.
-
-### Terminal provider retirement
-
-The public lifecycle owns final retirement of attributable provider journals, facade closures, predecessor recovery inputs, the empty runtime directory and an unused provider-created route group after native package/module absence. It preserves unknown or substituted data and retains a protected retry receipt until retirement completes. Predecessor removal inside an upgrade retains recovery state. Provider effects serialize on the existing `/run/lock` directory inode; legacy lock files are also locked and retained until reboot when present.
-
-The [provider lifecycle contract](provider-lifecycle.md#native-package-handoff) defines the journaled transfer of a managed release to native package administration. Only the provider may atomically replace a completed handoff after verifying the installed successor and a newer reviewed package. Package acceptance restores a verified neutral runtime. It grants no route or output authority.
+No earlier qualification transfers automatically to changed source.

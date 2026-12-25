@@ -23,6 +23,11 @@ typedef uint64_t u64;
 #define THIS_MODULE ((void *)1)
 #define MISC_DYNAMIC_MINOR 1
 #define _IOWR(a,b,c) 0xc040b801U
+#define sysfs_emit sprintf
+struct kernel_param;
+struct kernel_param_ops { int (*get)(char *, const struct kernel_param *); };
+#define module_param_cb(a,b,c,d)
+static bool try_module_get(void *module) { return true; }
 #define MODULE_LICENSE(x)
 #define MODULE_DESCRIPTION(x)
 #define MODULE_VERSION(x)
@@ -66,7 +71,7 @@ static void mutex_lock(int *lock) { assert(!*lock); *lock = 1; }
 static void mutex_unlock(int *lock) { assert(*lock); *lock = 0; }
 static void of_node_put(void *node) { (void)node; }
 static void __module_get(void *module) { (void)module; references++; }
-static void module_put(void *module) { (void)module; assert(references > 0); references--; }
+static void module_put(void *module) { if (!module) return; assert(references > 0); references--; }
 static int copy_from_user(void *to, const void *from, unsigned long size) { memcpy(to, from, size); return 0; }
 static int copy_to_user(void *to, const void *from, unsigned long size) { if (copyout_error) return 1; memcpy(to, from, size); return 0; }
 static int of_overlay_fdt_apply(const void *data, unsigned int size, int *id, void *base) {

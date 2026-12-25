@@ -110,30 +110,3 @@ with tempfile.TemporaryDirectory() as directory:
             run.assert_not_called()
 
 print('Development identity and transition boundaries: PASS')
-
-# Bundle generation cannot bind old modules to current userspace identities.
-import sys
-sys.path.insert(0, str(ROOT/'scripts'))
-from build_runtime_binding import validate_module_version
-validate_module_version(('\x7fELF\x00version=' + VERSION + '\x00').encode())
-for payload in (b'\x00version=0.0.0\x00', b'\x00version=9.9.9\x00', b'\x00version=0.1.0\x00', b'no version',
-                ('\x00version=' + VERSION + '\x00\x00version=9.9.9\x00').encode()):
-    try:
-        validate_module_version(payload)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('predecessor or ambiguous runtime module accepted')
-
-# Transition ordering is tested against native dpkg in check_versioning.py.
-import shutil
-from overlay_builder import build_dtbo
-spec = importlib.util.spec_from_file_location('current_route_manager', ROOT/'scripts/rp1-gpclk-route-manager.py')
-manager = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(manager)
-with tempfile.TemporaryDirectory() as directory:
-    for route in ('gpio4', 'gpio20'):
-        output = Path(directory)/(route+'.dtbo')
-        build_dtbo(ROOT/'overlays'/('rp1-gpclk-'+route+'.dts'), output, shutil.which('dtc'))
-        assert dev.sha256(output) == manager.OVERLAY_SHA256[route], route
-print('Current package route overlay hashes: PASS')

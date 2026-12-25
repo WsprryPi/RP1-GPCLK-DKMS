@@ -448,7 +448,7 @@
     },
     {
       "id": "10",
-      "startingState": "wsprrypi-owned-record",
+      "startingState": "legacy-provider-record",
       "operation": "preflight-before-install-or-replace",
       "disposition": "refused",
       "exitStatus": 1,
@@ -1253,14 +1253,12 @@
     {
       "id": "68",
       "startingState": "installed",
-      "operation": "retire-runtime-keep-passive-package-baseline",
+      "operation": "verify-packaged-runtime-baseline",
       "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms-with-filesystem-only-runtime-retirement",
+      "evidenceClass": "real-dpkg-dkms-with-package-guard",
       "checks": [
-        "tests/check_runtime_manager.py",
-        "tests/check_runtime_provider.py",
         "tests/package_lifecycle_linux.py"
       ]
     },
@@ -1273,7 +1271,6 @@
       "expectedState": "installed",
       "evidenceClass": "real-dpkg-dkms-with-controlled-passive-payload-drift",
       "checks": [
-        "tests/check_runtime_manager.py",
         "tests/package_lifecycle_linux.py"
       ]
     }

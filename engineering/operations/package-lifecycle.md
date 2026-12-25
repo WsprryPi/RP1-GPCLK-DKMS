@@ -13,39 +13,13 @@ The maintained [synthetic version fixture](../../release/lifecycle-version-fixtu
 uses current passive packaging and both modules at a test-only version. It
 exercises normal upgrades, removal, rollback, and retry in restricted containers.
 It supplies no published predecessor identity or historical qualification.
-The public removal test uses the fixture's rebuilt package, source commit,
-inventory and digest to exercise a managed upgrade without downloading a
-prior release. The kernel recovery test installs the verified candidate on
-one kernel, adds a second kernel, retires the first kernel's runtime and
-reapplies the same candidate. This isolates kernel recovery from package
-version changes. Neither test needs a published release.
-
-Equal UAPI bytes alone establish no package or runtime transition authority.
-
-The current package owns its complete dpkg-listed data: versioned `/usr/src`
-closure, inactive `/usr/lib/rp1-gpclk-dkms/overlays`, route executors under
-`/usr/sbin` and `/usr/libexec`, versioned schema under `/usr/share`, documentation
-and inactive systemd unit fragments. Native DKMS owns generated source links,
-kernel links, build caches and the two modules in each kernel's `updates/dkms`.
-Their ownership must agree with the exact package source. Orphan kernel links,
-unexpected cache entries, changed cached source copies and unsafe cache types or
-ownership are refused before native DKMS can recursively remove them. Missing installed
-modules may be rebuilt; changed bytes, changed modes, duplicate compressed
-artifacts, unlisted descendants and foreign registrations are refused.
-
-A removed consumer with retained configuration can still reference the provider in dpkg. A successful query returning exactly "unknown ok not-installed" with an empty version and no diagnostics establishes package absence only. DKMS, module, route, and runtime residue checks still apply. A provider in the config-files state or a partially installed state still blocks verified removal.
-
-The package creates the route group if absent and deliberately retains it on
-removal and purge: an administrator may have enrolled other accounts. It creates
-no runtime/development/application ownership record. Signing keys, certificates,
-trust enrollment, DKMS-global configuration, boot configuration, foreign overlay
-files, unrelated DKMS instances and application state remain outside package
-ownership. Runtime state, source-development installations, manager drop-ins and
-The provider's `/var/lib/rp1-gpclk-dkms/provider-installation.json` receipt and
-unrecognized application `/var/lib/wsprrypi/rp1-gpclk-dkms-installation.json` record block
-replacement/removal until their owning workflow retires them. A nonstandard
-application record path must also be checked by its owning orchestrator; the
-package does not search arbitrary application files or infer their ownership.
+The package owns the versioned source, guards, route tool, overlays, boot
+unit and generator. Native DKMS owns the two modules and build caches.
+Verify installed file ownership, integrity and signatures. Preserve administrator
+configuration, signing keys and unrelated consumers. Legacy provider receipts
+and runtime residue block mutation. Use the [managed exit](../../docs/maintenance.md).
+A coherent resident pair can stay loaded during upgrade. Removal requires
+an inactive host with neither module loaded.
 
 ## Preflight before the package manager
 
@@ -164,13 +138,11 @@ sudo dpkg --purge rp1-gpclk-dkms
 
 Run each selected operation separately and stop on failure. Removal and purge
 are different requested outcomes; purge is not a workaround for failed removal.
-Use the owning runtime update preparation API before package removal on a
-WsprryPi-managed installation, and retire the application's installation record
-through its installer rather than deleting it to satisfy the package guard.
+Follow the original owning procedure for managed installations.
 
 Remove and purge delete attributable package data and native DKMS artifacts;
 there is no package-owned active configuration or postrm cleanup. Administrator
-keys, trust, shared configuration, unrelated modules and the route group remain.
+keys, trust, shared configuration, unrelated modules and any pre-existing groups remain.
 Missing files may permit finishing interrupted removal. Modified present files
 are preserved through refusal. Reinstall is a clean installation after removal.
 
@@ -213,16 +185,9 @@ architecture, package manager, DKMS/compiler/compression tools, header configs,
 candidate/predecessor digests and every before/after transition. All service and module-loader attempts fail the test. Native DKMS is real; command faults and signing/compression
 header variants are explicitly controlled test inputs.
 
-The `packaged-runtime-baseline` scenario checks runtime directory pruning and
-absence detection against a real installed package's passive units and overlays.
-It substitutes inactive service/module/endpoint observations and does not deploy
-or activate a runtime. It also checks refusal and preservation of changed or
-foreign overlay files. These filesystem checks do not establish target runtime
-removal or service correctness. Actual service-manager,
-signing trust, target binding, GPIO, WsprryPi and RF validation remain separate.
-WsprryPi owns application acceptance of exact provider identities. The existing
-target rollback exclusion remains in force; these procedures and offline
-regressions do not establish target rollback qualification.
+The `packaged-runtime-baseline` scenario verifies the installed guard accepts
+the owned package and preserves changed or foreign overlays through refusal.
+Actual boot, service operation, target rollback, binding and RF remain separate.
 
 ## Attributable scenario results
 

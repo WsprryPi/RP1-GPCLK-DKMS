@@ -15,14 +15,12 @@ in their disposable source trees. For a direct Debian build, copy the source to 
 new disposable directory, run `python3 scripts/version_identity.py prepare-debian`
 there, then run `dpkg-buildpackage --no-sign -b`. Do not render the template in the
 maintained checkout. Generated packages, source trees, receipts, and manifests
-contain resolved identities. Installed helpers and retained runtime bundles carry
+contain resolved identities. Installed helpers carry
 their own exact canonical header and helper, independent of a newer checkout.
 
-Provider selection and installation require product major version 2 or later
-and the [provider identity checks](provider-lifecycle.md). The two historical
-lineages share version numbers. Neither tag spelling nor a matching repository
-name establishes compatibility. The product boundary leaves the UAPI, runtime
-protocols, module names and Debian package name unchanged.
+Legacy managed state requires owning retirement. Ordinary upgrades use
+authenticated package ownership and the running interface. No other project's
+version participates in selection.
 
 SemVer compares numeric components and prerelease identifiers; build metadata
 has no precedence. Debian versions map prereleases to `~` and retain an independent
@@ -39,7 +37,7 @@ checksums, and consumers use that public name. Stable filenames are unchanged.
 
 Before dpkg or APT, run the incoming reviewed source's read-only package guard
 with `unpack --package /absolute/verified/PACKAGE.deb`. It authenticates outgoing
-ownership, inactivity, module/cache agreement, repository, passive lifecycle,
+ownership, running state, module/cache agreement, repository, passive lifecycle,
 canonical UAPI hashes, and the incoming package's own identity receipt. The
 incoming preinst repeats this check without trusting installed executable code.
 An outgoing prerm runs before an incoming preinst, so the external check is
@@ -60,7 +58,7 @@ required. Exclude concurrent privileged package/DKMS/runtime administration.
 - Downgrades require an explicit reviewed owning removal and exact retained
   package reinstall. There is no silent in-place downgrade or force flag.
 - Unknown repository or lifecycle identities,
-  active runtime/module state, and changed or foreign data require their specific
+  unverified runtime/module state, and changed or foreign data require their specific
   owning recovery or migration. Numeric ordering alone grants no ownership.
 
 An interrupted upgrade can leave an attributable partially configured successor.
