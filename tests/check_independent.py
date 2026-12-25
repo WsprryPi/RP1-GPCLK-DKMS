@@ -3,7 +3,9 @@
 """Exercise the installed interfaces with a fake sysfs and ioctl boundary."""
 from pathlib import Path
 import os
+import stat
 import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,8 +25,12 @@ class Tests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
+        fstat = os.fstat
+        def descriptor(fd):
+            info = fstat(fd)
+            return self.devices['rp1-route-admin'] if stat.S_ISREG(info.st_mode) else info
         for target, key, value in ((guard, 'OWNER_UID', os.getuid()),
-                                   (route, 'verify_device', lambda fd: None),
+                                   (os, 'fstat', descriptor),
                                    (guard.subprocess, 'run', self.forbidden),
                                    (guard.subprocess, 'check_output', self.forbidden),
                                    (route.fcntl, 'ioctl', self.ioctl)):
@@ -34,7 +40,18 @@ class Tests(unittest.TestCase):
         self.put(f'lib/modules/{self.kernel}/build/.config', b'CONFIG_COMPAT=y')
         self.active = 0
         self.gen = 0
-        self.put('dev/rp1-route-admin', b'')
+        self.devices = {}
+        original = Path.lstat
+        def lstat(path):
+            info = original(path)
+            if path.parent == self.root/'dev' and stat.S_ISREG(info.st_mode):
+                return self.devices[path.name]
+            return info
+        mock = patch.object(Path, 'lstat', lstat)
+        mock.start()
+        self.addCleanup(mock.stop)
+        self.device('rp1-route-admin', 99)
+        self.live(0)
         self.put('sys/module/rp1_gpclk_dkms/parameters/output_inhibit', b'Y')
         for i, name in enumerate(guard.MODULES):
             self.put(f'sys/module/{name}/parameters/pair_id', self.pair.encode())
@@ -44,10 +61,41 @@ class Tests(unittest.TestCase):
             self.put(f'lib/modules/{self.kernel}/updates/dkms/{name}.ko',
                      b'\x7fELF\x02\x01\0version='+VERSION.encode()+b'\0'+note)
 
+    def device(self, name, minor):
+        self.devices[name] = SimpleNamespace(st_mode=stat.S_IFCHR | 0o600, st_uid=0,
+                                             st_gid=0, st_rdev=os.makedev(10, minor))
+        self.put('dev/'+name, b'')
+        self.put(f'sys/class/misc/{name}/dev', f'10:{minor}\n'.encode())
+
+    def live(self, number):
+        self.active = number
+        self.put('sys/module/rp1_route_controller/parameters/active_route', str(number).encode())
+        tree = self.root/'sys/firmware/devicetree/base'
+        tree.mkdir(parents=True, exist_ok=True)
+        for node in tree.glob('*/compatible'):
+            for member in node.parent.iterdir():
+                member.unlink()
+            node.parent.rmdir()
+        identity = self.root/'sys/class/misc/rp1-gpclk/dev'
+        if identity.exists():
+            identity.unlink()
+            identity.parent.rmdir()
+        (self.root/'dev/rp1-gpclk').unlink(missing_ok=True)
+        if number:
+            self.device('rp1-gpclk', 98)
+            pin = ('', 'gpio4', 'gpio20')[number]
+            node = tree/('rp1-gpclk-dkms-'+pin)
+            self.put(node/'compatible', b'wsprrypi,rp1-gpclk-dkms-v1\0')
+            self.put(node/'wsprrypi,pin', (4 if number == 1 else 20).to_bytes(4, 'big'))
+            self.put(node/'status', b'okay\0')
+            self.put(node/'wsprrypi,route', number.to_bytes(4, 'big'))
+            return node
+
     def put(self, name, data):
         path = self.root/name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        with open(path, 'wb') as stream:
+            stream.write(data)
         return path
 
     def forbidden(self, *args, **kwargs):
@@ -60,7 +108,7 @@ class Tests(unittest.TestCase):
         self.assertEqual((session, gen), (7, self.gen) if op else (0, 0))
         if op:
             self.assertIn((op, pin), ((1, 1), (1, 2), (2, 0)))
-            self.active = pin
+            self.live(pin)
             self.gen += 1
         buf[:] = route.ADMIN.pack(0, 0, 0, 0, 7, self.gen, 9 if self.active else 0,
                                   0, self.active, 6 if self.active else 0, 0, 0)
@@ -72,7 +120,8 @@ class Tests(unittest.TestCase):
                 self.put('var/lib/wsprrypi/application-state/db', b'private')
             original = Path.open
             def checked(path, mode='r', *args, **kwargs):
-                self.assertNotIn('wsprrypi', str(path))
+                if path.name not in ('wsprrypi,route', 'wsprrypi,pin') or not path.is_relative_to(self.root/'sys/firmware/devicetree/base'):
+                    self.assertNotIn('wsprrypi', str(path))
                 self.assertIn(mode, ('r', 'rb'))
                 return original(path, mode, *args, **kwargs)
             with patch.object(Path, 'open', checked):
@@ -127,29 +176,135 @@ class Tests(unittest.TestCase):
             guard.registration_ownership(self.root, {old})
         self.assertEqual(foreign.read_bytes(), b'foreign')
 
-    def test_upgrade_preserves_active_route_and_rejects_stale_boot(self):
+    def admission(self, operation='upgrade'):
         with patch.object(guard, 'payload_ownership', return_value={self.root/guard.RECEIPT}), \
-                patch.object(guard, 'module_ownership'), patch.object(Path, 'is_char_device', return_value=True):
-            for pin in ('gpio4', 'gpio20'):
-                node = self.put(f'sys/firmware/devicetree/base/rp1-gpclk-dkms-{pin}/compatible',
-                                b'wsprrypi,rp1-gpclk-dkms-v1\0')
-                number = 1 if pin == 'gpio4' else 2
-                self.put('sys/module/rp1_route_controller/parameters/active_route', str(number).encode())
-                prop = node.parent/'wsprrypi,route'
-                prop.write_bytes((3-number).to_bytes(4, 'big'))
+                patch.object(guard, 'module_ownership'), patch.object(os, 'open', self.forbidden):
+            guard.check(self.root, operation)
+
+    def test_upgrade_and_removal(self):
+        for number in (0, 1, 2):
+            self.live(number)
+            for operation in ('upgrade', 'unpack', 'configure', 'configure', 'upgrade'):
+                self.admission(operation)
+            with self.assertRaises(ValueError):
+                self.admission('remove')
+            config = self.put('boot/config.txt', b'dtoverlay=rp1-gpclk-gpio4')
+            with self.assertRaises(ValueError):
+                self.admission()
+            config.unlink()
+
+    def refused(self):
+        with self.assertRaises((OSError, ValueError)):
+            self.admission()
+        with self.assertRaises((OSError, ValueError)):
+            route.run('status', self.root)
+
+    def test_foreign_endpoints_without_modules(self):
+        for name in guard.MODULES:
+            (self.root/'sys/module'/name).rename(self.root/name)
+        for name in ('rp1-route-admin', 'rp1-gpclk'):
+            self.device(name, 99)
+            for operation in ('upgrade', 'remove'):
                 with self.assertRaises(ValueError):
-                    guard.check(self.root, 'upgrade')
-                prop.write_bytes(number.to_bytes(4, 'big'))
-                self.put('dev/rp1-gpclk', b'')
-                for operation in ('upgrade', 'unpack', 'configure', 'configure', 'upgrade'):
-                    guard.check(self.root, operation)
+                    self.admission(operation)
+            (self.root/'dev'/name).unlink()
+            identity = self.root/'sys/class/misc'/name
+            (identity/'dev').unlink()
+            identity.rmdir()
+        self.admission('remove')
+
+    def test_route_conflict_before_apply(self):
+        self.put('sys/module/rp1_route_controller/parameters/active_route', b'2')
+        with self.assertRaises(ValueError):
+            route.run('gpio4', self.root)
+        self.assertEqual(self.gen, 0)
+
+    def test_duplicate_device_number(self):
+        self.live(1)
+        self.device('rp1-gpclk', 99)
+        self.refused()
+        self.assertEqual(route.run('remove', self.root)['route'], 0)
+
+    def test_same_route_new_generation(self):
+        self.live(1)
+        def changed(fd, cmd, buf):
+            self.ioctl(fd, cmd, buf)
+            self.gen += 2
+        with patch.object(route.fcntl, 'ioctl', changed), self.assertRaises(ValueError):
+            route.run('status', self.root)
+
+    def test_descriptor_substitution(self):
+        with patch.object(os, 'fstat', return_value=SimpleNamespace(st_mode=stat.S_IFREG)), \
+                patch.object(route.fcntl, 'ioctl', self.forbidden), self.assertRaises(ValueError):
+            route.run('remove', self.root)
+
+    def test_device_identity(self):
+        for name, number in (('rp1-route-admin', 0), ('rp1-gpclk', 1)):
+            self.live(number)
+            info = self.devices[name]
+            for key, value in (('st_uid', 1001), ('st_gid', 1001),
+                               ('st_mode', stat.S_IFCHR | 0o666), ('st_mode', stat.S_IFREG | 0o600),
+                               ('st_rdev', os.makedev(1, os.minor(info.st_rdev))),
+                               ('st_rdev', os.makedev(10, 97))):
+                with self.subTest(name=name, key=key, value=value), patch.object(info, key, value):
+                    self.refused()
+            identity = self.root/f'sys/class/misc/{name}/dev'
+            data = identity.read_bytes()
+            identity.write_bytes(data+b'\n')
+            self.refused()
+            identity.unlink()
+            self.refused()
+            identity.symlink_to(self.put('foreign', data))
+            self.refused()
+            identity.unlink()
+            os.mkfifo(identity)
+            with patch.object(Path, 'read_bytes', self.forbidden), self.assertRaises(ValueError):
+                guard.verify_device(self.root, name)
+            identity.unlink()
+            identity.write_bytes(data)
+            endpoint = self.root/'dev'/name
+            endpoint.rename(endpoint.with_suffix('.real'))
+            endpoint.symlink_to(endpoint.with_suffix('.real'))
+            self.refused()
+            endpoint.unlink()
+            endpoint.with_suffix('.real').rename(endpoint)
+            self.admission()
+
+    def test_status_checks_live_route_even_with_matching_notes(self):
+        with patch.object(os, 'uname', return_value=SimpleNamespace(release=self.kernel)):
+            for number in (0, 1, 2):
+                node = self.live(number)
+                self.assertFalse(route.run('status', self.root)['rebootRequired'])
+                if not number:
+                    (self.root/'sys/firmware/devicetree/base').rmdir()
+                    self.refused()
+                    self.live(0)
+                    self.device('rp1-gpclk', 98)
+                    with self.assertRaises(ValueError):
+                        route.run('gpio4', self.root)
+                    self.assertEqual(self.gen, 0)
+                    self.refused()
+                    continue
+                for prop, wrong in (('wsprrypi,route', (3-number).to_bytes(4, 'big')),
+                                    ('wsprrypi,pin', (20 if number == 1 else 4).to_bytes(4, 'big')),
+                                    ('compatible', b'wsprrypi,rp1-gpclk-dkms-v1'),
+                                    ('status', b'disabled\0'), ('compatible', b'other\0')):
+                    path = node/prop
+                    data = path.read_bytes()
+                    path.write_bytes(wrong)
+                    self.refused()
+                    path.write_bytes(data)
+                parameter = self.root/'sys/module/rp1_route_controller/parameters/active_route'
+                parameter.write_text('0')
+                self.refused()
+                parameter.write_text(str(number))
+                self.active = 3-number
                 with self.assertRaises(ValueError):
-                    guard.check(self.root, 'remove')
-                config = self.put('boot/config.txt', b'dtoverlay=rp1-gpclk-gpio4')
-                with self.assertRaises(ValueError):
-                    guard.check(self.root, 'upgrade')
-                config.unlink()
-                node.unlink()
+                    route.run('status', self.root)
+                self.active = number
+                (self.root/'dev/rp1-gpclk').unlink()
+                self.refused()
+                self.assertEqual(route.run('remove', self.root)['route'], 0)
 
     def test_unsafe_interlock_and_reserved_response(self):
         inhibit = 'sys/module/rp1_gpclk_dkms/parameters/output_inhibit'

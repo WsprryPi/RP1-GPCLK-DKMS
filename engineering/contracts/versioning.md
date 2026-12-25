@@ -35,13 +35,10 @@ metadata retains `~` and its Debian ordering. The builder verifies the native
 filename before copying the unchanged bytes to the public filename; manifests,
 checksums, and consumers use that public name. Stable filenames are unchanged.
 
-Before dpkg or APT, run the incoming reviewed source's read-only package guard
-with `unpack --package /absolute/verified/PACKAGE.deb`. It authenticates outgoing
-ownership, running state, module/cache agreement, repository, passive lifecycle,
-canonical UAPI hashes, and the incoming package's own identity receipt. The
-incoming preinst repeats this check without trusting installed executable code.
-An outgoing prerm runs before an incoming preinst, so the external check is
-required. Exclude concurrent privileged package/DKMS/runtime administration.
+Follow [package admission](../operations/package-lifecycle.md) before dpkg
+or APT. The incoming preinst embeds the guard. Only verified absence or an
+authenticated identical standalone repeat avoids an external unpack check.
+A version change can run a mutating outgoing prerm first.
 
 - Clean installation requires no foreign provider state.
 - Same product and Debian version with identical payload and scripts is an

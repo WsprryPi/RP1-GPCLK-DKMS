@@ -14,9 +14,12 @@ Keep output disconnected during initial verification.
 
 Use an authenticated package from a trusted signed APT source. Check
 `apt-cache policy rp1-gpclk-dkms` for the intended source and candidate.
-After verifying the package and its prerequisites, run
-`sudo apt install rp1-gpclk-dkms`. No GitHub download or station enrollment
-is part of configuration. Check both modules with `dkms status`.
+Verify [installation state](maintenance.md) and simulate the exact transaction.
+Stop on unexpected changes. Only on a clean host with no predecessor or
+residue, run `sudo apt install rp1-gpclk-dkms` for that verified candidate.
+For an existing driver follow [maintenance](maintenance.md) first.
+Configuration needs no GitHub download or station enrollment.
+Check both modules with `dkms status`.
 
 Reboot in a maintenance window. The boot unit requests the pair without a
 route. Check [status](status.md) and the [boot log](command-line.md).

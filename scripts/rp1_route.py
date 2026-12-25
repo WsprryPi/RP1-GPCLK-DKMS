@@ -7,7 +7,6 @@ import json
 import os
 import struct
 from pathlib import Path
-import stat
 import sys
 
 sys.dont_write_bytecode = True
@@ -43,15 +42,6 @@ def control(fd, action):
     return state
 
 
-def verify_device(fd):
-    info = os.fstat(fd)
-    device = Path('/sys/class/misc/rp1-route-admin/dev').read_text().strip()
-    if (not stat.S_ISCHR(info.st_mode) or info.st_uid or info.st_gid or
-            stat.S_IMODE(info.st_mode) != 0o600 or
-            device != f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'):
-        raise ValueError('untrusted administration endpoint')
-
-
 def run(action, root=Path('/')):
     pair = None
     if action != 'remove':
@@ -62,14 +52,23 @@ def run(action, root=Path('/')):
         if inhibited not in ('Y', 'N'):
             raise ValueError('unknown output interlock')
         pending = guard.reboot_required(root, os.uname().release)
+    admin = guard.verify_device(root, 'rp1-route-admin')
+    if action in ('gpio4', 'gpio20'):
+        if guard.active_route(root):
+            raise ValueError('active route is not neutral')
+        guard.verify_route(root, 0, admin)
     fd = os.open(root/'dev/rp1-route-admin', os.O_RDWR | os.O_NOFOLLOW)
     try:
-        verify_device(fd)
+        if guard.verify_device(root, 'rp1-route-admin', fd) != admin:
+            raise ValueError('administration device changed')
         state = control(fd, action)
         if (state['error'] or state['flags'] != (6 if state['route'] else 0)
                 or (state['overlay'] <= 0 if state['route'] else state['overlay'] != 0)):
             raise ValueError(f'unsafe route state: {state}')
         if action != 'remove':
+            guard.verify_route(root, state['route'], admin)
+            if guard.active_route(root) != state['route'] or request(fd) != state:
+                raise ValueError('controller route changed')
             if guard.running_pair(root) != pair:
                 raise ValueError('running pair changed')
             state['pair'] = pair

@@ -14,3 +14,17 @@ Only a neutral controller accepts APPLY. Route 1 means GPIO4 and 2 means GPIO20.
 Close all clock descriptors before REMOVE. The kernel rejects concurrent
 administration, stale requests and unknown routes. No socket or persistent
 preference is involved. See [controller lifetime](runtime-controller.md).
+
+Status and selection require agreement with active_route, the unique enabled
+DT endpoint name, route and pin, and clock device presence. Neutral requires
+no route node or clock device. APPLY checks neutral state before mutation.
+Status and selection reread the controller after inspection to reject session
+or generation changes. The snapshot cannot reserve future state.
+Package inspection checks devices without opening them.
+Both endpoints require root:root 0600 and the named misc sysfs major/minor
+(major 10), with distinct device numbers. Administration also checks the
+opened descriptor against the observed device number. REMOVE still
+requires trusted administration but skips compatibility, disk and live route
+checks so failures cannot block shutdown. Verify the resulting neutral state
+separately. Build-note equality covers only the running kernel's module files.
+See [activation](runtime-update.md) and [output checks](runtime-output.md).

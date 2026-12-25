@@ -72,8 +72,8 @@ The maintained synthetic version fixture uses the same passive package contract
 as the candidate. It exercises ordinary upgrades, explicit removal and rollback,
 and interrupted configuration without importing historical package behavior.
 Unknown repository and lifecycle identities confer no transition authority.
-Debian runs an outgoing prerm before an incoming preinst, so read-only transition
-preflight must precede dpkg/APT.
+Before a standalone version change run the extracted incoming guard as
+described above. Clean absence and verified exact repeats use embedded checks.
 
 Exact repeated installation retains the attributable installed modules; missing
 data is repaired through native DKMS convergence. Compatible package upgrades

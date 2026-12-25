@@ -23,30 +23,25 @@ an inactive host with neither module loaded.
 
 ## Preflight before the package manager
 
-Verify the exact [candidate assets](release-candidate.md) and retain the previous
-package before any change. From the incoming reviewed source, run the read-only
-guard **before** invoking dpkg or APT:
+Authenticate the [candidate](release-candidate.md), retain the predecessor
+and verify its installed scripts and files against authenticated bytes.
+Exclude concurrent package, DKMS and route changes. Follow the
+[operator procedure](../../docs/maintenance.md) and simulate the transaction.
 
-```sh
-sudo python3 -I /absolute/reviewed/source/scripts/package_preflight.py unpack --package /absolute/candidate/PACKAGE.deb
-sudo dpkg -i /absolute/candidate/PACKAGE.deb
-```
-
-Run those as separate reviewed steps. Proceed to dpkg only after a `permitted`
-result and exit 0 from the guard, with the authorized inactive state unchanged.
-Do not paste an effect after a refused preflight and rely on the shell to stop.
-The guard does not reserve the host against another privileged actor.
-
-The guard emits the package-preflight JSON contract, exits 0 for `permitted`,
-and exits 1 for `refused`, retaining the underlying diagnostic. It does not open
-either endpoint. The incoming preinst embeds those exact guard bytes and runs
-Python in isolated mode. It does not trust an older installed helper. Configure and removal repeat the
-appropriate checks before native DKMS effects.
-
-Debian invokes the outgoing prerm before the incoming preinst. Run the external
-preflight first: an incoming package cannot prevent an unrecognized outgoing
-script's effects. Unrecognized packages, receipts, and source identities are
-refused and confer no cleanup or replacement authority.
+Clean absence has no outgoing script. A verified identical standalone repeat
+has a no-effect outgoing prerm. For these cases the embedded isolated preinst
+suffices. Otherwise a standalone upgrade requires the incoming guard **before**
+APT or dpkg because outgoing prerm can delete disk builds before preinst.
+Use the helper extracted privately from that exact authenticated deb with
+`unpack --package /absolute/candidate/PACKAGE.deb`. The matching reviewed
+source helper is equivalent. Never execute an unauthenticated archive.
+Require exit 0, `permitted` and the expected transition before installing
+those same bytes. Refusal exits 1. The guard neither opens devices nor
+reserves state. Configure and removal check again before DKMS effects.
+Unknown or managed predecessors require owning recovery or retirement.
+Same-version replacements are distinct from exact repeats and require
+explicit review and external admission. Retry interrupted configuration
+as described below.
 
 Only packages using the current passive contract participate in ordinary
 updates. Downgrades require explicit owning removal and verified absence before

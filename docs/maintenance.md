@@ -18,57 +18,73 @@ owned by `WsprryPi/WsprryPi`. Verify the actual installed version, scripts
 and matching tagged source before proceeding. For other versions use that
 release's procedure. Keep the old software available until removal completes.
 
-Before changing the station, simulate `apt-get -s remove rp1-gpclk-dkms`.
-The release facade runs `apt-get remove -y rp1-gpclk-dkms`. If the simulation
-would remove other packages, stop before preparing runtime removal. A client
-that requires `rp1-gpclk-dkms (<< 3~)` also blocks installation of 3.0.0.
-Obtain a supported exit from the client owner that preserves the old tools
-and recovery path. Recheck the transaction before final removal.
+Simulate `apt-get -s remove rp1-gpclk-dkms` before touching the runtime.
+The old facade runs `apt-get remove -y rp1-gpclk-dkms`. **Stop provider
+removal if any other package would change.** A core dependency below
+`3~` also prevents installing 3.0.0. Never force dependencies or start
+standalone runtime preparation on a dependent station.
 
-1. Disable transmission and automatic restarts, cancel work, confirm idle
-   output and stop the old client. Keep its maintenance tools installed.
-   Prevent APT and station startup reconciliation from racing retirement.
-2. Use the old `/usr/lib/rp1-gpclk-dkms/runtime_route_client.py query`.
-   For a selected route run that tool as root with `remove gpio4 --execute`
-   or `remove gpio20 --execute` matching the observation. Confirm a neutral
-   route, no clock endpoint, no owner and safe output. Recheck the client
-   remains stopped. Never guess the route or delete its journal.
-3. Verify the exact retained facade entrypoint and hashes from
-   `/var/lib/rp1-gpclk-dkms/facade/active.json` against the owning release.
-   Set `OLD` to the verified absolute path to its `provider_lifecycle.py`.
-   As root, run each command separately. Check exit zero, the v1 lifecycle
-   response, `status: ok`, ownership and current receipt at every step.
+Full station retirement is a separately authorized client operation on a
+disposable copy only. Preserve the original station. Verify installed
+enrollment support for `remove-station --prepare-rp1`, the authenticated
+facade, matching requirements and client before proceeding. Source support
+alone proves nothing about installed tools. If unavailable, stop.
 
-```sh
-python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi status
-python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi removal-plan
-python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi prepare-runtime-removal --plan-sha256 "$FIRST"
-python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi removal-plan
-python3 -E -s -B "$OLD" --client WsprryPi/WsprryPi remove --remove true --plan-sha256 "$SECOND"
-```
+1. Disable transmission, confirm idle output, finish recovery and exclude
+   competing administration. Retain authenticated copies of
+   `rp1_gpclk_dkms_install.py` and `rp1-provider-requirements.json` together
+   in a private directory. Preserve station data and service records.
+2. Review the station-only removal plan. Use the owning enrollment tool's
+   `remove-station --prepare-rp1`. It saves service choices and stops the
+   daemon before retiring the runtime with the companion still installed.
+   Standalone preparation can restart the daemon. Require route release,
+   no lease, safe output, no restart and completed station removal.
+3. Recheck the simulation immediately. Only with provider-only removal,
+   use the retained client as root with `remove --remove true`. Require
+   `providerAbsent=true`, `transmissionAuthorized=false` and verified
+   absence of the package, runtime, routes, modules and handoff records.
+   Recheck for startup attempts and new failed units before clean installation.
 
-Set `FIRST` and `SECOND` separately to each reviewed plan's `planSha256`
-immediately before its effect. Preparation must finish while the old client
-tools still exist. If recovery requires reboot, keep transmission disabled,
-use the old supported recovery and obtain fresh plans after reinspection.
-
-The old owner journals and retires its receipt before running the installed
-removal preflight and APT removal. Check that the guard succeeded and that
-`postconditions.providerAbsent` is true and `transmissionAuthorized` false.
-Verify package, runtime, routes and both modules are absent. Resolve remaining
-client startup hooks with their owner before installing the standalone package.
-On refusal preserve all evidence and resume through the old owner. Never force
-dpkg, edit maintainer scripts or manually remove receipts.
+On refusal preserve records and use the same owner's recovery at the failed
+operation. Reboot only if required and authorized, then verify state again.
+Never edit scripts, delete receipts or bypass checks.
 
 The installed 2.0.6-1 prerm calls
 `python3 -I /usr/libexec/rp1-gpclk-dkms/package_preflight.py remove --print-target`
 before an upgrade to a different version. Only an exact Debian version repeat
-skips this check. A direct managed upgrade is therefore unsafe. For an already
-passive predecessor verify that this command succeeds before replacement.
+skips this check. A direct managed upgrade is therefore unsafe. For a verified passive
+2.0.6-1 predecessor require this check and external incoming admission.
 
 ## Ordinary upgrades and removal
 
-Use the authenticated Debian package path. Retain the previous package.
+Retain the previous archive. Exclude concurrent package, DKMS and route
+changes. Verify the installed scripts and payload against that archive.
+An exact authenticated repeat of the standalone package can use APT
+reinstall of those bytes. Its outgoing script exits without mutation.
+
+For a different standalone version, first authenticate the exact incoming
+Debian archive against signed repository metadata. Store it as a root-owned
+regular file in a private root directory. Verify prerequisites and simulate
+installation of that file. The old removal script runs before the new
+package can check it. Run the incoming guard from the archive first.
+In a root shell set `deb` to its absolute path. Run each line separately,
+stopping on any error.
+
+```sh
+work=$(mktemp -d)
+dpkg-deb -x "$deb" "$work"
+python3 -I "$work/usr/libexec/rp1-gpclk-dkms/package_preflight.py" unpack --package "$deb"
+```
+
+Require exit zero, `permitted` and the expected upgrade. Recheck the digest
+and unchanged transaction before `apt install "$deb"` in that shell.
+Discard only the temporary extraction afterwards. No source checkout is
+needed. For an interrupted but attributable unpacked successor, repair
+the proven prerequisite and retry `sudo dpkg --configure rp1-gpclk-dkms`.
+Restore missing attributable payload only from the exact verified package.
+Stop on changed files, uncertain ownership or a different build under the
+same version.
+
 Check DKMS and [status](status.md) after configuration. Correct a failed
 build or missing header before reboot. Retry only the attributable package.
 Do not start new output on an unverified interface. Stop and close clients

@@ -614,6 +614,50 @@ def active_route(root):
     return int(route)
 
 
+def verify_device(root, name, fd=None):
+    info = (root/'dev'/name).lstat() if fd is None else os.fstat(fd)
+    identity = root/'sys/class/misc'/name/'dev'
+    if (not stat.S_ISCHR(info.st_mode) or info.st_uid or info.st_gid or
+            stat.S_IMODE(info.st_mode) != 0o600 or os.major(info.st_rdev) != 10 or
+            not stat.S_ISREG(identity.lstat().st_mode) or
+            identity.read_bytes().removesuffix(b'\n') !=
+            f'10:{os.minor(info.st_rdev)}'.encode()):
+        raise ValueError('untrusted device: '+name)
+    return info.st_rdev
+
+
+def verify_route(root, number, admin):
+    tree = root/'sys/firmware/devicetree/base'
+
+    def fail(error):
+        raise error
+
+    pin = (0, 4, 20)[number or 0]
+    found = False
+    if number is not None or present(tree):
+        for directory, _, files in os.walk(tree, onerror=fail):
+            node = Path(directory)
+            compatible = (node/'compatible').read_bytes() if 'compatible' in files else b''
+            if (node.name not in ('rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20') and
+                    b'wsprrypi,rp1-gpclk-dkms-v1' not in compatible.split(b'\0')):
+                continue
+            if (found or not pin or node.name != f'rp1-gpclk-dkms-gpio{pin}' or
+                    compatible != b'wsprrypi,rp1-gpclk-dkms-v1\0' or
+                    (node/'wsprrypi,route').read_bytes() != number.to_bytes(4, 'big') or
+                    (node/'wsprrypi,pin').read_bytes() != pin.to_bytes(4, 'big') or
+                    (node/'status').read_bytes() != b'okay\0'):
+                raise ValueError('controller and live route disagree')
+            found = True
+    if not pin:
+        if present(root/'dev/rp1-gpclk') or present(root/'sys/class/misc/rp1-gpclk'):
+            raise ValueError('unexpected clock endpoint')
+        return
+    if not found:
+        raise ValueError('missing live route')
+    if verify_device(root, 'rp1-gpclk') == admin:
+        raise ValueError('clock and administration devices coincide')
+
+
 def reboot_required(root, kernel):
     # Compare the loaded GNU build notes with both files for this kernel.
     # Equality alone never certifies boot configuration or output readiness.
@@ -637,16 +681,15 @@ def check(root=Path('/'), operation='configure', *, target='eligible'):
     owned = payload_ownership(root, complete=operation == 'configure')
     registration_ownership(root, owned)
     mode = package_transition(root, owned) if operation == 'unpack' else None
-    modules = [root/'sys/module'/n for n in MODULES]
-    running = any(map(present, modules))
+    running = running_pair(root)
+    admin = None
     if running:
         if operation == 'remove' or target != 'eligible' or root/RECEIPT not in owned:
             raise ValueError('loaded provider blocks package mutation')
-        running_pair(root)
-        if not (root/'dev/rp1-route-admin').is_char_device() or (root/'dev/rp1-route-admin').is_symlink():
-            raise ValueError('unverified running module pair')
-    elif any(present(root/'dev'/n) for n in ('rp1-gpclk', 'rp1-route-admin')):
-        raise ValueError('foreign endpoint')
+        admin = verify_device(root, 'rp1-route-admin')
+    elif present(root/'dev/rp1-route-admin') or present(root/'sys/class/misc/rp1-route-admin'):
+        raise ValueError('foreign administration endpoint')
+    verify_route(root, active_route(root) if running else None, admin)
     for name in ('run/rp1-gpclk-dkms/route-manager.sock',
                  'etc/rp1-gpclk-dkms/runtime-controller.json',
                  'var/lib/rp1-gpclk-dkms/runtime-admin',
@@ -669,24 +712,6 @@ def check(root=Path('/'), operation='configure', *, target='eligible'):
             raise ValueError('recover through owning workflow before package mutation: '+name)
     if any((root/'usr/lib/rp1-gpclk-dkms').glob('runtime_*.py')):
         raise ValueError('runtime tool residue requires owning removal')
-    routes = []
-    for path in (root/'sys/firmware/devicetree/base').rglob('compatible'):
-        data = path.read_bytes()
-        if b'wsprrypi,rp1-gpclk-dkms-v1' in data.split(b'\0'):
-            routes.append(path.parent.name)
-            if running:
-                number = active_route(root)
-                if (number == 0 or path.parent.name != ('', 'rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20')[number]
-                        or (path.parent/'wsprrypi,route').read_bytes() != number.to_bytes(4, 'big')):
-                    raise ValueError('controller and live route disagree')
-    if routes and (not running or len(routes) != 1 or routes[0] not in
-                   ('rp1-gpclk-dkms-gpio4', 'rp1-gpclk-dkms-gpio20')):
-        raise ValueError('firmware or foreign RP1 route node blocks package mutation')
-    endpoint = root/'dev/rp1-gpclk'
-    if running and (bool(routes) != bool(active_route(root)) or
-                    bool(routes) != present(endpoint) or
-                    (routes and (endpoint.is_symlink() or not endpoint.is_char_device()))):
-        raise ValueError('route and endpoint disagree')
     for name in ('boot/firmware/config.txt', 'boot/config.txt'):
         config = root/name
         if present(config) and re.search(r'^\s*(?:include\b|dtoverlay\s*=\s*rp1-gpclk-)',
