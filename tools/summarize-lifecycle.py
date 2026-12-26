@@ -24,9 +24,10 @@ def summary(value):
     require(type(value.get('completeMatrix')) is bool, 'missing coverage classification')
     if value['status'] == 'PASS':
         require(all(row['accepted'] for row in rows), 'PASS summary contains rejected work')
+        require(value['completeMatrix'] or len(names) == 1, 'invalid selected subset')
     if value['completeMatrix']:
         ids = value.get('coveredCaseIds')
-        require(set(names) == set(SCENARIOS) and isinstance(ids, list)
+        require(value['status'] == 'PASS' and set(names) == set(SCENARIOS) and isinstance(ids, list)
                 and len(ids) == len(set(ids)) and set(ids) == set(catalog()), 'incomplete full-matrix summary')
     return rows
 

@@ -1,346 +1,393 @@
 # SPDX-License-Identifier: MIT
 """Attribute matrix obligations to completed stages and independent state rules."""
+from functools import cache
+import hashlib
 import json
 import re
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from version_identity import PACKAGE, VERSION, DEBIAN, DEB, expand
+from lifecycle_metadata import FIELDS
 from lifecycle_results import decode, require, SCENARIOS
 
-# Multiple obligations may share a transition; this does not count as independent
-# fault executions. Every listed stage must occur, with its matrix exit status.
-ROWS = '''
-1 clean-cycle clean-install
-2 clean-cycle repeat-install
-3 clean-cycle apt-reinstall
-4 clean-cycle repeat-install
-5 clean-cycle missing-module-reinstall
-6 clean-cycle reinstall-after-removal
-7 foreign-state foreign-dkms-@PRODUCT_VERSION@
-8 foreign-state foreign-dkms-9.9.9
-9 foreign-state refuse-DEVELOPMENT_MANIFEST
-10 foreign-state refuse-provider-installation
-11 foreign-state refuse-foreign
-12 foreign-state refuse-runtime-controller
-13 foreign-state refuse-drifted-reinstall
-14 foreign-state refuse-duplicate-module
-15 missing-headers refuse-missing-headers
-16 foreign-state refuse-unknown-hook
-17 predecessor extract-incoming-upgrade refuse-incoming-upgrade admit-incoming-upgrade passive-version-upgrade
-18 predecessor successor-clean-install
-19 predecessor refuse-direct-downgrade-before-dpkg
-20 multi-kernel one-kernel-purge
-21 multi-kernel purge
-22 compression-signing remove-.ko remove-.ko.gz remove-.ko.xz remove-.ko.zst
-23 compression-signing remove-.ko remove-.ko.gz remove-.ko.xz remove-.ko.zst
-24 clean-cycle remove purge
-25 clean-cycle remove
-26 clean-cycle purge
-27 multi-kernel install-nonrunning-kernel
-28 multi-kernel kernel-readdition
-29 multi-kernel new-kernel-autoinstall
-30 multi-kernel exact-autoinstall-noop
-31 multi-kernel kernel-removal
-32 dependency-recovery dependency-configure-refusal
-33 dependency-recovery retry-after-dependency-repair
-34 fault-preinstall interrupted-preinstall
-35 fault-preinstall retry-preinstall
-36 fault-unpack interrupted-overlay-unpack
-37 fault-unpack retry-exact-unpack-configure
-38 fault-configure interrupted-configure
-39 fault-configure retry-configure
-40 fault-add injected-add
-41 fault-add retry-configure
-42 fault-gcc injected-gcc
-43 fault-gcc retry-configure
-44 fault-build injected-build
-45 fault-build retry-configure
-46 fault-install injected-install
-47 fault-install retry-configure
-48 fault-depmod injected-depmod
-49 fault-depmod retry-configure
-50 fault-inventory interrupted-inventory
-51 fault-inventory retry-inventory
-52 fault-remove injected-remove
-53 fault-remove retry-remove
-54 fault-purge injected-purge
-55 fault-purge retry-remove
-56 predecessor failed-rollback
-57 predecessor retry-exact-rollback-configure
-58 predecessor retry-exact-rollback-configure
-59 package-lock refuse-concurrent-same-version
-60 missing-payload repair-missing-package_preflight.py repair-missing-dkms.conf
-61 foreign-state refuse-foreign-cache-removal refuse-foreign-cache-reinstall
-62 fault-signature refuse-native-signing-warning
-63 fault-signature retry-after-signing-repair
-64 fault-remove-depmod injected-remove-depmod
-65 fault-remove-depmod retry-remove
-66 predecessor failed-owning-predecessor-removal
-67 predecessor successor-clean-install
-68 packaged-runtime-baseline preserve-passive-baseline
-69 packaged-runtime-baseline refuse-changed-passive-baseline refuse-foreign-passive-baseline
-'''
-ROWS = expand(ROWS)
-RULES = {row[0]: (row[1], row[2:]) for row in (line.split() for line in ROWS.splitlines() if line)}
 MATRIX = Path(__file__).resolve().parents[1]/'release/package-lifecycle-matrix-v1.json'
-def fixture_identity():
-    return json.loads((MATRIX.parent/'lifecycle-version-fixture-v1.json').read_text())
 KERNELS = ('6.18.50+rpt-rpi-2712', '6.18.50+rpt-rpi-v8')
-
-
-def catalog():
-    matrix = expand(json.loads(MATRIX.read_text()))
-    cases = {case['id']: case for case in matrix['cases']}
-    require(len([line for line in ROWS.splitlines() if line]) == len(RULES), 'duplicate coverage rule')
-    require(cases and len(cases) == len(matrix['cases']) == len(RULES)
-            and set(cases) == set(RULES), 'coverage mapping differs from matrix')
-    require(all(scenario in SCENARIOS and stages for scenario, stages in RULES.values()),
-            'unsupported coverage context')
-    require({owner for owner, stages in RULES.values()} | {'header-profiles', 'unpack-recovery'} == set(SCENARIOS), 'scenario lacks an execution contract')
-    return cases
-
-
-def installed_build(state, version, kernels=KERNELS):
-    registrations = [f'{PACKAGE}/{version}, {k}, aarch64: installed' for k in kernels]
-    paths = {f'/lib/modules/{k}/updates/dkms/{module}.ko': k
-             for k in kernels for module in ('rp1_gpclk_dkms', 'rp1_route_controller')}
-    if (sorted(state['dkms'].splitlines()) != sorted(registrations)
-            or len(state['modules']) != len(paths)):
-        return False
-    for module in state['modules']:
-        path = re.sub(r'\.(?:gz|xz|zst)$', '', module.get('path', ''))
-        kernel = paths.pop(path, None)
-        if (not kernel or module.get('version') != version
-                or module.get('vermagic', '').partition(' ')[0] != kernel
-                or not re.fullmatch('[a-f0-9]{64}', module.get('installedFileSha256', ''))):
-            return False
-        if path.endswith('/rp1_gpclk_dkms.ko') and not (
-                module.get('controllerInterlock') == '1' and module.get('depends') == 'rp1_route_controller'
-                and module.get('aliases') == ''):
-            return False
-    return True
-
-
-def cleanup_state(action):
-    return {'--remove': 'absent', '--purge': 'purged'}[action]
-
-
-def state_is(name, before, after, version=VERSION, debian=DEBIAN):
-    modules, dkms = after.get('modules'), after.get('dkms')
-    require(isinstance(modules, list) and isinstance(dkms, str), 'incomplete state observation')
-    status = after.get('packageManager')
-    if name in ('refused', 'refused-downgrade', 'refused-concurrent'):
-        if name == 'refused-downgrade':
-            return before == after and state_is('installed', {}, after)
-        keys = ('modules', 'dkms', 'dkmsExit', 'sourceTrees', 'bootSha256', 'endpointsAbsent', 'modulesUnloaded')
-        return all(key in before and before[key] == after.get(key) for key in keys)
-    if after.get('dkmsExit') != 0:
-        return False
-    if name in ('absent', 'purged', 'preinstall-refused', 'unpack-aborted'):
-        if modules or dkms or after.get('sourceTrees') != []:
-            return False
-        if after.get('packageQueryExit') == 1:
-            return name != 'unpack-aborted' and status == f'dpkg-query: no packages found matching {PACKAGE}'
-        if after.get('packageQueryExit') != 0:
-            return False
-        if name == 'unpack-aborted':
-            return status == 'in'
-        return status in ('in', 'un', 'pn') or (name == 'absent' and status == 'rc  '+debian)
-    if name.startswith('version-fixture'):
-        fixture = fixture_identity()
-        version, debian = fixture['version'], fixture['debianVersion']
-    if after.get('packageQueryExit') != 0 or after.get('sourceTrees') != [f'/usr/src/{PACKAGE}-{version}']:
-        return False
-    if name in ('installed', 'one-kernel', 'version-fixture'):
-        kernels = KERNELS[:1] if name == 'one-kernel' else KERNELS
-        return status == 'ii  '+debian and installed_build(after, version, kernels)
-    if status != expand(json.loads(MATRIX.read_text()))['states'][name]['packageManager']:
-        return False
-    if name == 'version-fixture-remove-failed':
-        # The injected remove fault fires before DKMS can change either module.
-        return (state_is('version-fixture', {}, before) and modules == before['modules']
-                and sorted(dkms.splitlines()) == sorted(before['dkms'].splitlines()))
-    if name in ('failed-index', 'failed-inventory', 'failed-remove', 'failed-purge'):
-        return installed_build(after, version)
-    if name in ('failed-build', 'version-fixture-partial'):
-        return not modules and dkms == f'{PACKAGE}/{version}: added'
-    if name == 'failed-install':
-        return not modules and dkms in (f'{PACKAGE}/{version}, {k}, aarch64: built' for k in KERNELS)
-    require(name in ('failed-add', 'failed-remove-index', 'dependency-unconfigured', 'partial'),
-            'unsupported matrix state oracle: '+name)
-    return not modules and not dkms
-
-
-def starting_context(case_id, step):
-    number = int(case_id)
-    groups = {
-        0: (1, 6, 7, 8, 9, 10, 11, 12, 15, 16, 18, 27, 32, 33, 34, 35, 36,
-            37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 50, 56, 57, 58, 62, 26, 65, 67),
-        2: (20, 28, 29),
-        3: (5,),
-        4: (17, 66, 2, 3, 4, 13, 19, 21, 22, 23, 25, 30, 31, 49, 51, 52, 53,
-            54, 55, 60, 61, 63, 64, 68, 69),
-        5: (14,),
-    }
-    if number == 24:
-        return len(step['before']['modules']) == (4 if step['stage'] == 'remove' else 0)
-    if number == 59:
-        return step['before'] == step['after'] and 'lock' in step['diagnosticTail']
-    expected = [count for count, members in groups.items() if number in members]
-    require(len(expected) == 1, 'missing starting context rule')
-    before = step['before']
-    if len(before.get('modules', [])) != expected[0]:
-        return False
-    if number in (20, 28, 29):
-        return state_is('one-kernel', {}, before)
-    if number in (22, 23):
-        return signed_state(before, step['stage'].removeprefix('remove-'))
-    return True
-
-
-def signed_state(state, suffix):
-    return state_is('installed', {}, state) and all(
-        m['path'].endswith(suffix) and m.get('signer') for m in state['modules'])
-
-
-def command_is(case_id, step):
-    number = int(case_id)
-    command = step['command']
-    if number == 17:
-        return command == ['dpkg', '-i', str(ARCHIVE)]
-    if number == 19:
-        return command == ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN]
-    if number == 56:
-        return command == predecessor_install()
-    if number in (68, 69):
-        return command == ['in-process', 'package_preflight.check']
-    if number == 3:
-        return command == ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall', '-y', 'install', '/candidate/'+DEB]
-    if number in (28, 29, 30):
-        return command == ['dkms', 'autoinstall', '-k', KERNELS[1]]
-    if number == 31:
-        return command == ['dkms', 'remove', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[1]]
-    if number in (20, 21, 22, 23, 26, 54, 55, 66) or (number == 24 and step['stage'] == 'purge'):
-        return command == ['dpkg', '--purge', PACKAGE]
-    if number in (24, 25, 52, 53, 64, 65) or (number == 61 and 'removal' in step['stage']):
-        return command == ['dpkg', '--remove', PACKAGE]
-    if number in (33, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 57, 58, 63):
-        return command == ['dpkg', '--configure', PACKAGE]
-    return command == ['dpkg', '-i', '/candidate/'+DEB]
-
-
-def predecessor_install():
-    return ['dpkg', '-i', '/predecessor/'+PACKAGE+'_'+fixture_identity()['debianVersion']+'_all.deb']
-
-
 INCOMING = Path('/tmp/incoming')
 ARCHIVE = INCOMING/DEB
 GUARD = ['python3', '-I', str(INCOMING/'root/usr/libexec/rp1-gpclk-dkms/package_preflight.py'),
          'unpack', '--package', str(ARCHIVE)]
+BOOT = hashlib.sha256(b'# administrator configuration\n').hexdigest()
+CLOCK = f'/lib/modules/{KERNELS[0]}/updates/dkms/rp1_gpclk_dkms.ko'
+CANDIDATE = '/candidate/'+DEB
+INSTALL = ['dpkg', '-i', CANDIDATE]
+UNPACK = ['dpkg', '--unpack', CANDIDATE]
+CONFIGURE = ['dpkg', '--configure', PACKAGE]
+REMOVE = ['dpkg', '--remove', PACKAGE]
+PURGE = ['dpkg', '--purge', PACKAGE]
+FEATURES = ['modinfo', '--version']
+FAULT_CASE = {'configure': 38, 'add': 40, 'gcc': 42, 'build': 44, 'install': 46,
+              'depmod': 48, 'remove': 52, 'purge': 54, 'remove-depmod': 64}
+INSTALL_FAULTS = {
+    'fault-preinstall': (34, 'interrupted-preinstall', 'retry-preinstall', INSTALL,
+                         'injected preinstall Python boundary failure'),
+    'fault-unpack': (36, 'interrupted-overlay-unpack', 'retry-exact-unpack-configure', INSTALL,
+                     'injected overlay payload'),
+    'fault-inventory': (50, 'interrupted-inventory', 'retry-inventory', CONFIGURE, '"stage": "inventory"'),
+    'fault-signature': (62, 'refuse-native-signing-warning', 'retry-after-signing-repair', CONFIGURE,
+                        '"stage": "signature"')}
+MODULES = ('rp1_gpclk_dkms', 'rp1_route_controller')
+INTERLOCK = dict(controllerInterlock='1', depends='rp1_route_controller', aliases='')
+OBSERVATION = dict(packageManager=str, packageQueryExit=int, dkms=str, dkmsExit=int, modules=list, sourceTrees=list)
+MODULE_FIELDS = set(FIELDS) | {'path', 'installedFileSha256', 'decompressedElfSha256'}
+HASH = re.compile('[a-f0-9]{64}')
+PREFLIGHT = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
 
+@cache
+def fixture_identity():
+    return decode(MATRIX.with_name('lifecycle-version-fixture-v1.json').read_text())
+
+@cache
+def matrix():
+    return expand(decode(MATRIX.read_text()))
+
+@cache
+def catalog():
+    rows = matrix()['cases']
+    cases = {row['id']: row for row in rows}
+    require(cases and len(cases) == len(rows), 'duplicate or missing matrix cases')
+    return cases
+
+def ordered(state):
+    # Fixture edits use a private copy of the observation and its module list.
+    return dict(state, dkms='\n'.join(sorted(state.get('dkms', '').splitlines())),
+                modules=sorted(state.get('modules', []), key=lambda m: m['path']))
+
+def observed(state):
+    return all(type(state.get(k)) is t for k, t in OBSERVATION.items()) and all(
+        isinstance(m, dict) and m.keys() == MODULE_FIELDS and all(isinstance(v, str) for v in m.values())
+        and HASH.fullmatch(m['installedFileSha256']) and HASH.fullmatch(m['decompressedElfSha256'])
+        for m in state['modules'])
+
+def canonical(state):
+    require(observed(state) and state.get('bootSha256') == BOOT and state.get('modulesUnloaded') is True
+            and state.get('endpointsAbsent') is True, 'invalid or unsafe observation')
+    return ordered(state)
+
+def installed_build(state, version, kernels=KERNELS):
+    expected = {f'/lib/modules/{k}/updates/dkms/{name}.ko': k for k in kernels for name in MODULES}
+    for m in state['modules']:
+        path = re.sub(r'\.(gz|xz|zst)$', '', m['path'])
+        kernel = expected.pop(path, None)
+        disk, elf = m['installedFileSha256'], m['decompressedElfSha256']
+        if (not kernel or m['version'] != version or m['vermagic'].partition(' ')[0] != kernel
+                or (path == m['path'] and disk != elf)
+                or (path.endswith('/rp1_gpclk_dkms.ko') and not INTERLOCK.items() <= m.items())):
+            return False
+    return not expected and sorted(state['dkms'].splitlines()) == [
+        f'{PACKAGE}/{version}, {k}, aarch64: installed' for k in kernels]
+
+def cleanup_state(action):
+    return {'--remove': 'absent', '--purge': 'purged'}[action]
+
+def state_is(name, before, after, version=VERSION, debian=DEBIAN):
+    if not observed(after) or after['dkmsExit'] != 0:
+        return False
+    modules, dkms = after['modules'], after['dkms']
+    status, query = after['packageManager'], after['packageQueryExit']
+    if name in ('unchanged', 'refused-concurrent'):
+        return before == after
+    if name == 'refused-downgrade':
+        return before == after and state_is('installed', {}, after)
+    if name == 'refused' and before.get('modules'):
+        return status in ('ii  '+debian, 'ri  '+debian) and after == dict(before, packageManager=status)
+    if name in ('refused', 'absent', 'purged', 'preinstall-refused', 'unpack-aborted'):
+        trees = before['sourceTrees'] if name == 'refused' else []
+        allowed = {(0, 'in'), (0, 'un'), (0, 'pn'), (1, f'dpkg-query: no packages found matching {PACKAGE}')}
+        if name == 'absent':
+            allowed.add((0, 'rc  '+debian))
+        if name == 'unpack-aborted':
+            allowed = {(0, 'in')}
+        return not modules and not dkms and after['sourceTrees'] == trees and (query, status) in allowed
+    if name.startswith('version-fixture'):
+        version, debian = fixture_identity()['version'], fixture_identity()['debianVersion']
+    if query != 0 or after.get('sourceTrees') != [f'/usr/src/{PACKAGE}-{version}']:
+        return False
+    if name in ('unpacked', 'dependency-unconfigured'):
+        return status == 'iU  '+debian and not modules and not dkms
+    configured = name in ('installed', 'one-kernel', 'version-fixture')
+    expected = 'ii  '+debian if configured else matrix()['states'][name]['packageManager']
+    if status != expected:
+        return False
+    if configured or name in ('failed-index', 'failed-inventory'):
+        return installed_build(after, version, KERNELS[:1] if name == 'one-kernel' else KERNELS)
+    if name in ('version-fixture-remove-failed', 'failed-remove', 'failed-purge'):
+        origin = 'version-fixture' if name == 'version-fixture-remove-failed' else 'installed'
+        return state_is(origin, {}, before) and ordered(after) == dict(ordered(before), packageManager=status)
+    if name in ('failed-build', 'version-fixture-partial'):
+        return not modules and dkms == f'{PACKAGE}/{version}: added'
+    if name == 'failed-install':
+        return not modules and dkms in (f'{PACKAGE}/{version}, {k}, aarch64: built' for k in KERNELS)
+    return name in ('failed-add', 'failed-remove-index', 'partial') and not modules and not dkms
 
 def check_admission(step, predecessor):
-    require(step['before'] == step['after'] == predecessor and state_is('version-fixture', {}, predecessor),
+    require(state_is('version-fixture', {}, predecessor)
+            and ordered(step['before']) == ordered(step['after']) == ordered(predecessor),
             'admission changed the predecessor')
-    if step['stage'] == 'extract-incoming-upgrade':
+    stage = step['stage']
+    if stage == 'extract-incoming-upgrade':
         require(step['command'] == ['dpkg-deb', '-x', str(ARCHIVE), str(INCOMING/'root')]
                 and step['exitStatus'] == 0, 'wrong incoming extraction')
         return
-    refused = step['stage'] == 'refuse-incoming-upgrade'
-    require(step['command'] == GUARD and step['exitStatus'] == int(refused),
-            'wrong incoming guard or exit')
-    expected = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
-    if refused:
-        expected.update(status='refused',
-                        error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
-    else:
-        expected.update(status='permitted', transition='upgrade', routeSelected=False)
+    refused = stage == 'refuse-incoming-upgrade'
+    require((refused or stage == 'admit-incoming-upgrade') and step['command'] == GUARD
+            and step['exitStatus'] == int(refused), 'wrong incoming guard or exit')
+    expected = (dict(PREFLIGHT, status='refused',
+                     error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
+                if refused else dict(PREFLIGHT, status='permitted', transition='upgrade', routeSelected=False))
     report = decode(step['diagnosticTail'])
     require(report == expected and report['executionAuthorized'] is False
             and report.get('routeSelected', False) is False, 'unexpected upgrade admission report')
 
+def preserved(before, after):
+    require(ordered(before) == ordered(after), 'provider changed across exact operation')
+
+def check_preservation(stage, before, after):
+    if (stage in ('repeat-install', 'apt-reinstall', 'exact-autoinstall-noop')
+            or stage.startswith('exact-dkms-noop-') or stage.endswith('-passive-baseline')):
+        preserved(before, after)
+    elif stage in ('new-kernel-autoinstall', 'kernel-removal', 'kernel-readdition'):
+        def retained(state):
+            return [m for m in ordered(state)['modules'] if m['path'].startswith('/lib/modules/'+KERNELS[0]+'/')]
+        require(retained(before) == retained(after), 'retained pair changed')
+
+def gzip_supported(step):
+    words = step['diagnosticTail'].split()
+    flags = words[3:]
+    require(step['command'] == FEATURES and step['exitStatus'] == 0
+            and words[:2] == ['kmod', 'version'] and flags and re.fullmatch(r'\d[\w.+~-]*', words[2])
+            and all(re.fullmatch('[+-][A-Z0-9_]+', f) for f in flags)
+            and len({f[1:] for f in flags}) == len(flags)
+            and {'+XZ', '+ZSTD'} <= set(flags) and {'+ZLIB', '-ZLIB'}.intersection(flags),
+            'unavailable or contradictory kmod capabilities')
+    return '+ZLIB' in flags
+
+def diagnostic_tail(stage, output):
+    if stage == 'compression-capabilities':
+        require(len(output) <= 8192, 'truncated capability query')
+    if stage != 'refuse-native-gzip-without-zlib':
+        return output[-8192:]
+    reports = [decode(line) for line in output.splitlines() if line.lstrip().startswith('{')]
+    require(reports == [dict(PREFLIGHT, status='refused',
+            error='native kmod lacks required compression support: +ZLIB')]
+            and reports[0]['executionAuthorized'] is False, 'missing or conflicting gzip refusal')
+    return json.dumps(reports[0])
 
 def attribute(value):
-    cases = catalog()
     scenario, steps = value['scenario'], value['steps']
-    if scenario == 'predecessor':
-        # No step between these transactions changes the observed package state.
-        order = ['version-fixture-install', *RULES['17'][1], *RULES['19'][1],
-                 'rollback-remove-successor', *RULES['56'][1], *RULES['57'][1], *RULES['66'][1],
-                 'final-predecessor-cleanup', *RULES['18'][1], 'purge']
-        require([s['stage'] for s in steps] == order and all(
-            a['after'] == b['before'] for a, b in zip(steps, steps[1:])), 'broken predecessor sequence')
-        require(steps[0]['command'] == predecessor_install() and steps[0]['exitStatus'] == 0
-                and state_is('purged', {}, steps[0]['before']), 'unexpected predecessor installation')
-        for step in steps:
-            if step['stage'] in ('rollback-remove-successor', 'final-predecessor-cleanup', 'purge'):
-                require(step['command'] == ['dpkg', '--purge', PACKAGE] and step['exitStatus'] == 0
-                        and state_is('purged', {}, step['after']), 'incomplete predecessor cleanup')
-    if scenario == 'compression-signing':
-        # Each supported installation needs its own purge. Without zlib the
-        # preinstall guard refuses gzip before any module is installed.
-        refused = 'refuse-native-gzip-without-zlib'
-        events = [step for step in steps if step['stage'] == refused
-                  or step['stage'].startswith(('signed-install-', 'remove-'))]
-        gzip_refused = False
-        for purge in RULES['22'][1]:
-            suffix = purge.removeprefix('remove-')
-            require(events, 'missing compression observation')
-            step = events.pop(0)
-            require(step['command'] == ['dpkg', '-i', '/candidate/'+DEB], 'wrong compression package')
-            if suffix == '.ko.gz' and step['stage'] == refused:
-                require(step['exitStatus'] == 1 and state_is('preinstall-refused', {}, step['after']),
-                        'invalid gzip refusal')
-                gzip_refused = True
-                continue
-            require(step['stage'] == 'signed-install-'+suffix and step['exitStatus'] == 0
-                    and signed_state(step['after'], suffix), 'invalid signed installation')
-            require(events and events.pop(0)['stage'] == purge, 'missing signed purge')
-        require(not events, 'unexpected compression observation')
-    attributed = []
-    for case_id, (owner, stages) in RULES.items():
-        if owner != scenario:
-            continue
-        case = cases[case_id]
-        if owner == 'compression-signing' and gzip_refused:
-            stages = [stage for stage in stages if stage != 'remove-.ko.gz']
-        indices = []
-        for stage in stages:
-            matched = [(i, step) for i, step in enumerate(steps) if step['stage'] == stage]
-            count = 2 if case_id == '61' else 1
-            require(len(matched) == count, 'missing/duplicate obligation stage: '+case_id+' '+stage)
-            for index, step in matched:
-                if case_id == '17' and stage != 'passive-version-upgrade':
-                    check_admission(step, steps[0]['after'])
-                    indices.append(index)
-                    continue
-                require(starting_context(case_id, step), 'obligation starting context differs: '+case_id)
-                require(command_is(case_id, step), 'obligation command differs: '+case_id)
-                require(step['exitStatus'] == case['exitStatus'], 'obligation exit differs: '+case_id)
-                expected = case['expectedState']
-                if expected == 'absent':
-                    expected = cleanup_state(step['command'][1])
-                require(state_is(expected, step['before'], step['after']),
-                        'obligation state differs: '+case_id+' '+stage)
-                indices.append(index)
-        attributed.append({'caseId': case_id, 'stepIndices': indices,
-                           'evidenceClass': case['evidenceClass'], 'expectedState': case['expectedState']})
-    if scenario == 'header-profiles':
+    require(scenario in SCENARIOS and steps, 'unknown or empty scenario')
+    cases, indices = catalog(), {}
+    pos = 0
+
+    def peek():
+        require(pos < len(steps), 'incomplete '+scenario)
+        return steps[pos]
+
+    def start(name):
+        state = canonical(peek()['before'])
+        require(state_is(name, {}, state), 'expected '+name)
+        return state
+
+    previous = start('purged')
+
+    def take(stage, command=INSTALL, *ids, state='unchanged', code=0, diagnostic=''):
+        nonlocal pos, previous
+        step = peek()
+        before, after = canonical(step['before']), canonical(step['after'])
+        require(step['stage'] == stage and before == previous, 'unexpected stage or start '+stage)
+        for i in ids:
+            indices.setdefault(str(i), []).append(pos)
+        previous, pos = after, pos+1
+        if command is None:
+            return check_admission(step, before)
+        require(step['command'] == command, 'wrong command '+stage)
+        if diagnostic:
+            pattern = r'(?<![\w.+-])'+diagnostic+r'(?![\w+-]|\.\w)'
+            require(re.search(pattern, step['diagnosticTail']), 'missing diagnostic '+stage)
+        check_preservation(stage, before, after)
+        if ids:
+            outcomes = {(cases[str(i)]['exitStatus'], cases[str(i)]['expectedState']) for i in ids}
+            require(len(outcomes) == 1, 'conflicting obligations')
+            code, state = outcomes.pop()
+        if state == 'absent':
+            state = cleanup_state(command[1])
+        require(step['exitStatus'] == code and state_is(state, before, after), 'wrong result '+stage)
+        return step
+
+    if scenario == 'clean-cycle':
+        take('extract-incoming-control', ['dpkg-deb', '-e', CANDIDATE, '/tmp/incoming-control'])
+        take('isolated-incoming-preflight', ['env', 'PYTHONPATH=/tmp/foreign-python', 'sh', '-c',
+             'cd /tmp/foreign-python && exec /tmp/incoming-control/preinst install'])
+        take('clean-install', INSTALL, 1)
+        take('repeat-install', INSTALL, 2, 4)
+        take('apt-reinstall', ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall', '-y', 'install', CANDIDATE], 3)
+        clock = previous['modules'].pop(0)
+        require(clock['path'] == CLOCK, 'missing repair target')
+        warning = ' (Differences between built and installed modules)'
+        if warning in canonical(peek()['before'])['dkms']:
+            previous['dkms'] = previous['dkms'].replace(': installed', ': installed'+warning, 1)
+        take('missing-module-reinstall', INSTALL, 5)
+        take('remove', REMOVE, 24, 25)
+        take('purge', PURGE, 24, 26)
+        take('reinstall-after-removal', INSTALL, 6)
+        take('final-purge', PURGE, state='purged')
+    elif scenario == 'multi-kernel':
+        auto = ['dkms', 'autoinstall', '-k', KERNELS[1]]
+        take('install-nonrunning-kernel', INSTALL, 27)
+        take('one-kernel-purge', PURGE, 20)
+        take('reinstall-one-kernel', state='one-kernel')
+        take('new-kernel-autoinstall', auto, 29)
+        take('exact-autoinstall-noop', auto, 30)
+        take('kernel-removal', ['dkms', 'remove', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[1]], 31)
+        take('kernel-readdition', auto, 28)
+        take('purge', PURGE, 21)
+    elif scenario == 'header-profiles':
+        take('extract-build-inputs', ['dpkg-deb', '-x', CANDIDATE, '/tmp/profile-payload'])
         for kernel in KERNELS:
-            for profile in (0, 1):
-                stages = ['build-'+kernel+'-'+str(profile)]
-                stages += ['validate-'+kernel+'-'+module+'-'+str(profile) for module in
-                           (('rp1_gpclk_dkms', 'rp1_route_controller') if profile else ('rp1_gpclk_dkms',))]
-                require(all(sum(step['stage'] == stage and step['exitStatus'] == 0 for step in steps) == 1
-                            for stage in stages), 'header/profile execution missing')
-    if scenario == 'unpack-recovery':
-        require([step['stage'] for step in steps] == ['interrupted-before-configure', 'recover-configure', 'purge'], 'unpack recovery stages differ')
-    final = {'clean-cycle': 'final-purge', 'foreign-state': 'purge-restored-fixture',
-             'packaged-runtime-baseline': 'purge-after-payload-check',
-             'compression-signing': 'remove-.ko.zst'}
-    if scenario not in ('header-profiles', 'predecessor'):
-        require(steps[-1]['stage'] == final.get(scenario, 'purge') and steps[-1]['exitStatus'] == 0
-                and steps[-1]['command'] == ['dpkg', '--purge', PACKAGE]
-                and state_is('purged', steps[-1]['before'], steps[-1]['after']), 'final cleanup stage missing')
-    return attributed
+            for profile in ('0', '1'):
+                label = kernel+'-'+profile
+                directory = '/tmp/profile-'+label
+                take('build-'+label, ['make', '-C', directory, 'KERNEL_BUILD=/lib/modules/'+kernel+'/build',
+                                      'RP1_RUNTIME_CONTROLLER='+profile])
+                for name in MODULES[:1+int(profile)]:
+                    take('validate-'+kernel+'-'+name+'-'+profile, ['python3', '/source/tests/check_built_module.py',
+                         directory+'/'+name+'.ko', '--kernel-release', kernel])
+    elif scenario == 'unpack-recovery':
+        take('interrupted-before-configure', UNPACK, state='unpacked')
+        take('recover-configure', CONFIGURE, state='installed')
+    elif scenario == 'compression-signing':
+        for kernel in KERNELS:
+            take('build-foreign-fixture-'+kernel, ['make', '-C', '/lib/modules/'+kernel+'/build',
+                                                  'M=/tmp/foreign-module-'+kernel, 'modules'])
+        signature = dict(signer='Disposable-lifecycle-test', signatureAlgorithm='PKCS#7', signatureHash='sha256')
+        for suffix in ('.ko', '.ko.gz', '.ko.xz', '.ko.zst'):
+            if suffix == '.ko.gz' and not gzip_supported(take('compression-capabilities', FEATURES)):
+                refusal = take('refuse-native-gzip-without-zlib', code=1, state='preinstall-refused')
+                diagnostic_tail(refusal['stage'], refusal['diagnosticTail'])
+                continue
+            take('signed-install-'+suffix, state='installed')
+            signed = previous
+            key = signature.setdefault('signatureKey', signed['modules'][0]['signatureKey'])
+            require(key.strip() and all(m['path'].endswith(suffix) and signature.items() <= m.items()
+                                for m in signed['modules']), 'unexpected signing or compression')
+            if suffix == '.ko':
+                clock, *rest = signed['modules']
+                modules = canonical(peek()['before'])['modules']
+                require(clock['path'] == CLOCK and modules, 'missing damaged clock')
+                digest = modules[0]['installedFileSha256']
+                require(digest != clock['installedFileSha256'], 'undamaged clock')
+                damaged = dict(clock, installedFileSha256=digest, decompressedElfSha256=digest)
+                previous = dict(signed, modules=[damaged, *rest])
+                take('refuse-corrupt-signature', ['python3', '-I', '/usr/libexec/rp1-gpclk-dkms/package_indices.py'],
+                     code=4, diagnostic='(?i:CMS verification failure)')
+            previous = signed
+            take('exact-dkms-noop-'+suffix, ['dkms', 'install', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[0]])
+            take('remove-'+suffix, PURGE, 22, 23)
+    elif scenario == 'predecessor':
+        old = ['dpkg', '-i', f"/predecessor/{PACKAGE}_{fixture_identity()['debianVersion']}_all.deb"]
+        take('version-fixture-install', old, state='version-fixture')
+        for stage in ('extract-incoming-upgrade', 'refuse-incoming-upgrade', 'admit-incoming-upgrade'):
+            take(stage, None, 17)
+        take('passive-version-upgrade', ['dpkg', '-i', str(ARCHIVE)], 17)
+        take('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], 19)
+        take('rollback-remove-successor', PURGE, state='purged')
+        take('failed-rollback', old, 56)
+        take('retry-exact-rollback-configure', CONFIGURE, 57, 58)
+        take('failed-owning-predecessor-removal', PURGE, 66)
+        take('final-predecessor-cleanup', PURGE, state='purged')
+        take('successor-clean-install', INSTALL, 18, 67)
+    elif scenario == 'dependency-recovery':
+        take('remove-test-dependency', ['dpkg', '--remove', 'adduser'])
+        take('dependency-configure-refusal', INSTALL, 32, diagnostic='depends on adduser')
+        archive = peek()['command'][-1]
+        require(re.fullmatch(r'/opt/lifecycle-inputs/adduser_[^/]+_all\.deb', archive), 'wrong dependency')
+        take('restore-exact-dependency', ['dpkg', '-i', archive])
+        take('retry-after-dependency-repair', CONFIGURE, 33)
+    elif scenario == 'packaged-runtime-baseline':
+        take('clean-install', state='installed')
+        check = ['in-process', 'package_preflight.check']
+        take('preserve-passive-baseline', check, 68)
+        take('refuse-changed-passive-baseline', check, 69)
+        take('refuse-foreign-passive-baseline', check, 69)
+        take('purge-after-payload-check', PURGE, state='purged')
+    elif scenario == 'missing-payload':
+        take('initial-install', state='installed')
+        take('repair-missing-package_preflight.py', INSTALL, 60)
+        # Native status can append the missing configuration diagnostic per kernel.
+        error = ('\nError! Could not locate dkms.conf file.\nFile: '
+                 f'/var/lib/dkms/{PACKAGE}/{VERSION}/source/dkms.conf does not exist.')
+        status = peek()['before'].get('dkms')
+        if isinstance(status, str) and error in status:
+            records = status.split('\n\n')
+            require(sorted(records) == [line+error for line in previous['dkms'].splitlines()],
+                    'wrong damaged registrations')
+            previous['dkms'] = '\n'.join(sorted(status.splitlines()))
+        take('repair-missing-dkms.conf', INSTALL, 60)
+    elif scenario == 'missing-headers':
+        take('refuse-missing-headers', INSTALL, 15)
+        take('install-after-header-repair', state='installed')
+    elif scenario == 'package-lock':
+        take('initial-install', state='installed')
+        previous = start('failed-build')
+        take('refuse-concurrent-same-version', INSTALL, 59, diagnostic='lock')
+        previous = start('installed')
+    elif scenario == 'foreign-state':
+        take('refuse-provider-installation', INSTALL, 10)
+        take('refuse-runtime-controller', INSTALL, 12)
+        take('refuse-foreign', INSTALL, 11)
+        previous['sourceTrees'] = [f'/usr/src/{PACKAGE}-{VERSION}']
+        take('refuse-DEVELOPMENT_MANIFEST', INSTALL, 9)
+        previous['sourceTrees'] = []
+        take('foreign-dkms-'+VERSION, INSTALL, 7)
+        take('foreign-dkms-9.9.9', INSTALL, 8)
+        take('refuse-unknown-hook', INSTALL, 16)
+        take('install-after-foreign-cleanup', state='installed')
+        clock = previous['modules'][0]
+        modules = canonical(peek()['before'])['modules']
+        require(clock['path'] == CLOCK and len(modules) == 5, 'missing duplicate clock')
+        extra = dict(clock, path=CLOCK+'.xz', installedFileSha256=modules[1]['installedFileSha256'])
+        previous['modules'].insert(1, extra)
+        take('refuse-duplicate-module', INSTALL, 14)
+        previous['modules'].pop(1)
+        for _ in range(2):
+            take('refuse-foreign-cache-removal', REMOVE, 61)
+            take('refuse-foreign-cache-reinstall', INSTALL, 61)
+        take('refuse-drifted-removal', REMOVE, state='refused', code=1)
+        take('refuse-drifted-reinstall', INSTALL, 13)
+        take('purge-restored-fixture', PURGE, state='purged')
+    elif scenario in INSTALL_FAULTS:
+        number, failed, retry, recovery, message = INSTALL_FAULTS[scenario]
+        take(failed, INSTALL, number, diagnostic=message)
+        take(retry, recovery, number+1)
+    else:
+        fault = scenario.removeprefix('fault-')
+        number = FAULT_CASE[fault]
+        stage = 'injected-'+fault
+        message = 'injected depmod failure' if fault.endswith('depmod') else ''
+        action, retry = CONFIGURE, 'retry-configure'
+        if fault in ('remove', 'purge', 'remove-depmod'):
+            take('install-before-remove-fault', state='installed')
+            action, retry = PURGE if fault == 'purge' else REMOVE, 'retry-remove'
+        elif fault == 'configure':
+            take('unpack-before-configure-fault', UNPACK, state='unpacked')
+            stage, message = 'interrupted-configure', 'injected configure Python boundary failure'
+        else:
+            take('unpack', UNPACK, state='unpacked')
+        take(stage, action, number, diagnostic=message)
+        take(retry, action, number+1)
+    if scenario not in ('clean-cycle', 'multi-kernel', 'header-profiles', 'compression-signing',
+                        'packaged-runtime-baseline', 'foreign-state'):
+        take('purge', PURGE, state='purged')
+    require(pos == len(steps), 'extraneous lifecycle steps')
+    return [dict(caseId=key, stepIndices=indices[key], evidenceClass=cases[key]['evidenceClass'],
+                 expectedState=cases[key]['expectedState']) for key in sorted(indices, key=int)]

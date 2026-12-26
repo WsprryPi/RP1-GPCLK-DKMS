@@ -29,7 +29,9 @@ sys.path.insert(0, '/source/tools')
 from lifecycle_results import (context, decode, envelope, input_identity,
                                source_identity)
 from lifecycle_process import owned_process, run_owned
-from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, KERNELS, check_admission, cleanup_state, state_is
+from lifecycle_coverage import (ARCHIVE, GUARD, INCOMING, KERNELS, FEATURES, FAULT_CASE,
+                                attribute, catalog, check_admission, check_preservation,
+                                cleanup_state, diagnostic_tail, gzip_supported, state_is)
 from lifecycle_metadata import metadata, module_stamp
 from package_preflight import module_elf
 from release_contract import inventory, package_members
@@ -77,7 +79,6 @@ def observe(stage, action, expected=0):
         diagnostic = ''
     STEPS.append({'stage': stage, 'command': ['in-process', 'package_preflight.check'],
                   'exitStatus': expected, 'before': before, 'after': snapshot(), 'diagnosticTail': diagnostic})
-    neutral()
 
 
 def sha(path):
@@ -104,6 +105,7 @@ def snapshot():
     dkms = raw(['dkms', 'status', '-m', PACKAGE])
     sources = sorted(Path('/usr/src').glob(PACKAGE+'-*'))
     require(all(p.is_dir() and not p.is_symlink() for p in sources), 'invalid source directory')
+    neutral()
     return {'packageManager': package.stdout.strip(), 'packageQueryExit': package.returncode,
             'dkms': dkms.stdout.strip(), 'dkmsExit': dkms.returncode, 'modules': modules,
             'sourceTrees': [str(p) for p in sources],
@@ -132,11 +134,11 @@ def run(stage, command, expected=0):
     after = snapshot()
     STEPS.append({'stage': stage, 'command': [str(p) for p in command],
                   'exitStatus': result.returncode, 'before': before, 'after': after,
-                  'diagnosticTail': (result.stdout+result.stderr)[-8192:]})
+                  'diagnosticTail': diagnostic_tail(stage, result.stdout+result.stderr)})
     require(result.returncode == expected, stage+' exit differs: '+str(result.returncode)+'\n'+
             (result.stdout+result.stderr)[-4096:])
+    check_preservation(stage, before, after)
     require(after['endpointsAbsent'] and after['modulesUnloaded'], 'provider activation detected')
-    neutral()
     return after
 
 
@@ -154,7 +156,6 @@ def neutral():
 def installed(state, version=VERSION, debian=DEBIAN):
     require(state_is('installed', {}, state, version, debian),
             'incorrect configured package, source, DKMS or module identity')
-    neutral()
     return state
 
 
@@ -168,7 +169,6 @@ def cleanup(stage='purge', action='--purge', debian=DEBIAN):
     for member in manifest['packageInventory']:
         if member['type'] == 'file':
             require(not (Path('/')/member['path']).exists(), 'package data retained after removal: '+member['path'])
-    neutral()
 
 
 def replace_command(name, program):
@@ -322,7 +322,7 @@ def package_lock():
                 require(Path('/tmp/lifecycle-ready').exists(), 'package lock synchronization timed out')
                 before = snapshot()
                 state = run('refuse-concurrent-same-version', ['dpkg', '-i', DEB], 2)
-                require(state == before and 'lock' in STEPS[-1]['diagnosticTail'], 'concurrent operation changed state')
+                require(state == before, 'concurrent operation changed state')
             finally:
                 hold.unlink(missing_ok=True)
             require(process.wait(timeout=180) == 0, 'first same-version replacement did not finish')
@@ -398,9 +398,9 @@ def fault(stage):
         Path('/tmp/lifecycle-fault').unlink()
     else:
         require(not Path('/tmp/lifecycle-fault').exists(), 'injection point was not reached')
-    state_name = {'gcc': 'failed-build', 'depmod': 'failed-index',
-                  'remove-depmod': 'failed-remove-index'}.get(stage, 'failed-'+stage)
-    require(state_is(state_name, {}, STEPS[-1]['after']), 'failure state differs from the lifecycle matrix: '+stage)
+    step = STEPS[-1]
+    expected = catalog()[str(FAULT_CASE[stage])]['expectedState']
+    require(state_is(expected, step['before'], step['after']), 'wrong failure state: '+stage)
     if removing:
         cleanup('retry-remove', command[1])
     else:
@@ -596,14 +596,13 @@ def compression_signing():
                 data = subprocess.check_output(['zstd', '-q', '-c'], input=data)
             path.write_bytes(data)
             FOREIGN_MODULES[path] = sha(path)
-        if suffix == '.ko.gz' and '+ZLIB' not in raw(['modinfo', '--version']).stdout.split():
-            state = run('refuse-native-gzip-without-zlib', ['dpkg', '-i', DEB], 1)
-            require(not state['modules'] and not state['dkms'], 'unsupported gzip caused DKMS effects')
-            continue
-        state = run('signed-install-'+suffix, ['dpkg', '-i', DEB])
-        installed(state)
-        require(all(m['path'].endswith(suffix) and m['signer'] for m in state['modules']),
-                'native signing/compression identity differs')
+        if suffix == '.ko.gz':
+            run('compression-capabilities', FEATURES)
+            if not gzip_supported(STEPS[-1]):
+                run('refuse-native-gzip-without-zlib', ['dpkg', '-i', DEB], 1)
+                require(sha(key) == key_digest and sha(cert) == cert_digest, 'administrator signing material changed')
+                continue
+        installed(run('signed-install-'+suffix, ['dpkg', '-i', DEB]))
         if suffix == '.ko':
             installed_path = Path('/lib/modules', KERNELS[0], 'updates/dkms/rp1_gpclk_dkms.ko')
             cached_path = Path('/var/lib/dkms', PACKAGE, VERSION, KERNELS[0], 'aarch64/module/rp1_gpclk_dkms.ko')
@@ -613,9 +612,6 @@ def compression_signing():
             installed_path.write_bytes(changed)
             cached_path.write_bytes(changed)
             run('refuse-corrupt-signature', ['python3', '-I', '/usr/libexec/rp1-gpclk-dkms/package_indices.py'], 4)
-            require('CMS Verification failure' in STEPS[-1]['diagnosticTail'] or
-                    'CMS Verification failure'.lower() in STEPS[-1]['diagnosticTail'].lower(),
-                    'corrupt signature was not rejected cryptographically')
             installed_path.write_bytes(original)
             cached_path.write_bytes(original)
         installed(run('exact-dkms-noop-'+suffix, ['dkms', 'install', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[0]]))
@@ -695,6 +691,7 @@ def main(digest):
          'missing-headers': missing_headers, 'compression-signing': compression_signing,
          'predecessor': lambda: predecessor(digest)}[scenario]()
     neutral()
+    attribute(dict(scenario=scenario, steps=STEPS))
 
 
 if __name__ == '__main__':

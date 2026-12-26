@@ -268,13 +268,19 @@ cannot establish successful validation.
 
 ## Obligation attribution
 
-The lifecycle matrix owns expected transition states and evidence classes.
+The lifecycle matrix records shared invariants once. Each case specifies
+the expected exit, state and evidence class. A nonzero expected exit denotes
+refusal or an injected failure.
 `tools/lifecycle_coverage.py` maps each case to a scenario and required stages.
 The host driver derives attribution from actual completed commands, exit codes,
 and before/after observations; the container cannot add case IDs to certify its
-own completeness. Missing or duplicated stages, wrong commands, states, or
-contexts fail acceptance. Every selected scenario must retain its final cleanup
-stage. Both exact headers and both build profiles have separate required stages.
+own completeness. Each history must follow the scenario in order, from its initial empty state
+through prerequisites, deliberate fixture changes, failures, retries and
+applicable cleanup. A full campaign also requires both supplemental scenarios.
+The header check extracts the candidate and builds and validates the clock
+alone in profile 0 and the pair in profile 1 on each kernel. Unpack recovery
+requires the candidate source and matching unconfigured Debian record without
+DKMS effects, then successful configuration and purge.
 The aggregate distinguishes a selected subset from complete matrix coverage.
 Shared transitions can exercise several obligations without becoming multiple
 independent fault executions.
@@ -306,9 +312,18 @@ purge must clear that record immediately, including intermediate and retry
 operations. The controlled predecessor removal fault occurs before DKMS
 mutation. Its registration and installed module observations must remain
 unchanged across the failed purge. A successful rebuild can change hashes.
-Each signed compression variant requires a matching installation and purge.
-For gzip, a preinstall refusal with no provider residue is the only alternative
-when libkmod lacks zlib support.
+Exact repeats and DKMS no-ops must preserve the installed and ELF digests,
+metadata and registrations. Adding or removing v8 must preserve the 2712 pair.
+Stable bytes alone cannot establish that no build command ran. Missing-module
+repair starts with only the 2712 clock file removed. Its registration can carry
+the native difference warning until repair.
+
+Each signed variant must survive its exact DKMS install before immediate purge.
+The raw clock corruption must trigger CMS verification failure and be restored
+before that install. A successful kmod query selects the gzip branch. Without
+zlib the runner retains the unique unpack guard report from the merged output
+before truncation. Only an explicit compression refusal without provider residue
+can substitute for the signed gzip cycle.
 A failed package query cannot establish absence unless it reports the named
 package missing.
 

@@ -2,6 +2,13 @@
   "SPDX-License-Identifier": "MIT",
   "schema": "rp1-gpclk-package-lifecycle-matrix-v1",
   "predecessorRecord": "release/lifecycle-version-fixture-v1.json",
+  "invariants": {
+    "services": "unchanged; no lifecycle calls",
+    "bootConfiguration": "unchanged",
+    "ownershipRecords": "foreign and administrator records preserved",
+    "rollbackAvailability": "exact retained predecessor only",
+    "executionAuthorization": false
+  },
   "states": {
     "absent": {
       "packageManager": "",
@@ -10,13 +17,8 @@
       "sourceTree": "absent",
       "overlays": "package overlays absent; foreign overlays preserved",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "none",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "installed": {
       "packageManager": "ii  @DEBIAN_VERSION@",
@@ -25,13 +27,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "GPIO4/GPIO20 files inactive under /usr/lib; foreign overlays preserved",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "none",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "partial": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -40,13 +37,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then dpkg --configure rp1-gpclk-dkms; or guarded purge",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "refused": {
       "packageManager": "sameAsBefore (read-only preflight)",
@@ -55,13 +47,8 @@
       "sourceTree": "unchanged",
       "overlays": "unchanged",
       "routeRuntime": "retained without interpretation",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "owning cleanup; no force or deletion of foreign state",
-      "machineResult": "rp1-gpclk-package-preflight-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-preflight-v1"
     },
     "version-fixture": {
       "packageManager": "ii  2.0.0~0-1",
@@ -70,13 +57,8 @@
       "sourceTree": "exact selected predecessor source",
       "overlays": "inactive package data under /usr/lib",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "ordinary passive upgrade or explicit owning removal",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "one-kernel": {
       "packageManager": "ii  @DEBIAN_VERSION@",
@@ -85,13 +67,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive /usr/lib files",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "dkms autoinstall after headers for an added kernel",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "unpack-aborted": {
       "packageManager": "in",
@@ -100,13 +77,8 @@
       "sourceTree": "absent",
       "overlays": "package overlays absent; foreign overlays preserved",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "retry the verified exact archive after repairing the fault",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "version-fixture-partial": {
       "packageManager": "iF  2.0.0~0-1",
@@ -115,13 +87,8 @@
       "sourceTree": "exact selected predecessor source",
       "overlays": "inactive predecessor payload under /usr/lib",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then configure the exact retained predecessor",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "dependency-unconfigured": {
       "packageManager": "iU  @DEBIAN_VERSION@",
@@ -130,13 +97,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "restore exact dependency archive then dpkg --configure rp1-gpclk-dkms",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-add": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -145,13 +107,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then dpkg --configure rp1-gpclk-dkms; or guarded purge",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-build": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -160,13 +117,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then dpkg --configure rp1-gpclk-dkms; or guarded purge",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-install": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -175,13 +127,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then dpkg --configure rp1-gpclk-dkms; or guarded purge",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-index": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -190,13 +137,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then dpkg --configure rp1-gpclk-dkms; or guarded purge",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-remove": {
       "packageManager": "ri  @DEBIAN_VERSION@",
@@ -205,13 +147,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then repeat dpkg --remove rp1-gpclk-dkms; no force",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-purge": {
       "packageManager": "pi  @DEBIAN_VERSION@",
@@ -220,13 +157,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then repeat dpkg --purge rp1-gpclk-dkms; no force",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "failed-remove-index": {
       "packageManager": "ri  @DEBIAN_VERSION@",
@@ -235,13 +167,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then repeat dpkg --remove rp1-gpclk-dkms; no force",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "refused-concurrent": {
       "packageManager": "sameAsBefore (second request cannot acquire dpkg lock)",
@@ -250,13 +177,8 @@
       "sourceTree": "unchanged",
       "overlays": "unchanged",
       "routeRuntime": "retained without interpretation",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "wait for the owning dpkg transaction to finish, inspect its result, then retry if needed",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "refused-downgrade": {
       "packageManager": "sameAsBefore (read-only preflight)",
@@ -265,13 +187,8 @@
       "sourceTree": "unchanged",
       "overlays": "unchanged",
       "routeRuntime": "retained without interpretation",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "owning cleanup; no force or deletion of foreign state",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "version-fixture-remove-failed": {
       "packageManager": "pi  2.0.0~0-1",
@@ -280,13 +197,8 @@
       "sourceTree": "exact selected predecessor source",
       "overlays": "inactive package data under /usr/lib",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "repair prerequisite then repeat owning predecessor purge before successor installation",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     },
     "preinstall-refused": {
       "packageManager": "wanted selection may remain; no installed payload",
@@ -295,13 +207,8 @@
       "sourceTree": "absent",
       "overlays": "unchanged",
       "routeRuntime": "retained without interpretation",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "owning cleanup; no force or deletion of foreign state",
-      "machineResult": "rp1-gpclk-package-preflight-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-preflight-v1"
     },
     "failed-inventory": {
       "packageManager": "iF  @DEBIAN_VERSION@",
@@ -310,13 +217,8 @@
       "sourceTree": "exact package-owned @PRODUCT_VERSION@ closure",
       "overlays": "inactive package data",
       "routeRuntime": "absent",
-      "services": "unchanged; no lifecycle calls",
-      "bootConfiguration": "unchanged",
-      "ownershipRecords": "foreign and administrator records preserved",
-      "rollbackAvailability": "exact retained predecessor only",
       "operatorAction": "remove only injected inventory fault then dpkg --configure rp1-gpclk-dkms; no foreign deletion",
-      "machineResult": "rp1-gpclk-package-lifecycle-v1",
-      "executionAuthorization": false
+      "machineResult": "rp1-gpclk-package-lifecycle-v1"
     }
   },
   "cases": [
@@ -324,955 +226,553 @@
       "id": "1",
       "startingState": "clean",
       "operation": "clean-install",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "2",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "repeat-install",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "3",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "same-version-apt-reinstall",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "4",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "same-version-identity-verification",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "5",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "reinstall-missing-module",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "6",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "reinstall-after-removal",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "7",
       "startingState": "foreign-same-name-dkms",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "8",
       "startingState": "different-version-dkms",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "9",
       "startingState": "exact-source-development",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "10",
       "startingState": "legacy-provider-record",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "11",
       "startingState": "foreign-or-ambiguous-record",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "12",
       "startingState": "active-route-or-runtime-residue",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "13",
       "startingState": "drifted-package-file",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "14",
       "startingState": "duplicate-compressed-module",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "15",
       "startingState": "missing-headers",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "16",
       "startingState": "unknown-signing-or-hooks",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "17",
       "startingState": "authoritative-inactive-2.0.0-0",
       "operation": "refuse-foreign-overlay-then-admit-and-upgrade-current-passive-version-fixture",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "18",
       "startingState": "authoritative-inactive-2.0.0-0",
       "operation": "owning-remove-then-successor-install",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "19",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "direct-downgrade",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused-downgrade",
-      "evidenceClass": "exact-predecessor-preinst-before-dpkg",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "exact-predecessor-preinst-before-dpkg"
     },
     {
       "id": "20",
       "startingState": "one-kernel-built",
       "operation": "remove-and-purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "21",
       "startingState": "multiple-kernels-built",
       "operation": "remove-and-purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "22",
       "startingState": "native-supported-compressed-modules",
       "operation": "remove-and-purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "23",
       "startingState": "locally-signed-modules",
       "operation": "remove-and-purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "24",
       "startingState": "inactive-gpio4-gpio20-assets",
       "operation": "remove-and-purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "25",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "remove",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "26",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "purge",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "27",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "nonrunning-kernel-install",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "one-kernel",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "28",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "add-kernel",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "29",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "dkms-autoinstall",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "30",
       "startingState": "exact-inactive-@PRODUCT_VERSION@",
       "operation": "exact-dkms-noop",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "31",
       "startingState": "multiple-kernels-built",
       "operation": "kernel-removal",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "one-kernel",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "32",
       "startingState": "interrupted-dependency-preflight",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "dependency-unconfigured",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "33",
       "startingState": "partly-configured-or-interrupted-dependency-preflight",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "34",
       "startingState": "interrupted-pre-install",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "preinstall-refused",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "35",
       "startingState": "partly-configured-or-interrupted-pre-install",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "36",
       "startingState": "interrupted-unpack-overlay-payload",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "unpack-aborted",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "37",
       "startingState": "partly-configured-or-interrupted-unpack-overlay-payload",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "38",
       "startingState": "interrupted-configure",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "partial",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "39",
       "startingState": "partly-configured-or-interrupted-configure",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "40",
       "startingState": "interrupted-dkms-add",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-add",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "41",
       "startingState": "partly-configured-or-interrupted-dkms-add",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "42",
       "startingState": "interrupted-compiler",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-build",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "43",
       "startingState": "partly-configured-or-interrupted-compiler",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "44",
       "startingState": "interrupted-dkms-build",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-build",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "45",
       "startingState": "partly-configured-or-interrupted-dkms-build",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "46",
       "startingState": "interrupted-dkms-install",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-install",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "47",
       "startingState": "partly-configured-or-interrupted-dkms-install",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "48",
       "startingState": "interrupted-depmod",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-index",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "49",
       "startingState": "partly-configured-or-interrupted-depmod",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "50",
       "startingState": "interrupted-inventory-validation",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-inventory",
-      "evidenceClass": "real-dpkg-with-controlled-inventory-validation-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-inventory-validation-fault"
     },
     {
       "id": "51",
       "startingState": "partly-configured-or-interrupted-inventory-validation",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "52",
       "startingState": "interrupted-remove",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-remove",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "53",
       "startingState": "partly-configured-or-interrupted-remove",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "54",
       "startingState": "interrupted-purge",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-purge",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "55",
       "startingState": "partly-configured-or-interrupted-purge",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "56",
       "startingState": "interrupted-rollback",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "version-fixture-partial",
-      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-command-or-archive-stream-fault"
     },
     {
       "id": "57",
       "startingState": "partly-configured-or-interrupted-rollback",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "version-fixture",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "58",
       "startingState": "failed-successor",
       "operation": "remove-then-reinstall-exact-predecessor",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "version-fixture",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "59",
       "startingState": "same-version-repair-holds-dpkg-lock",
       "operation": "concurrent-same-version-request",
-      "disposition": "refused",
       "exitStatus": 2,
       "expectedState": "refused-concurrent",
-      "evidenceClass": "real-dpkg-lock-contention",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/check_debian_packaging.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-lock-contention"
     },
     {
       "id": "60",
       "startingState": "missing-package-payload",
       "operation": "exact-reinstall",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "61",
       "startingState": "foreign-dkms-cache-entry",
       "operation": "preflight-before-install-or-replace",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "refused",
-      "evidenceClass": "offline-guard-and-real-dpkg-refusal",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "offline-guard-and-real-dpkg-refusal"
     },
     {
       "id": "62",
       "startingState": "native-signing-failure",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-index",
-      "evidenceClass": "real-dpkg-dkms-with-invalid-public-certificate",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms-with-invalid-public-certificate"
     },
     {
       "id": "63",
       "startingState": "repaired-signing-identity",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "64",
       "startingState": "interrupted-remove-depmod",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "failed-remove-index",
-      "evidenceClass": "real-dpkg-with-controlled-depmod-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-depmod-fault"
     },
     {
       "id": "65",
       "startingState": "partly-configured-or-interrupted-remove-depmod",
       "operation": "repair-and-retry",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "absent",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "66",
       "startingState": "interrupted-predecessor-removal",
       "operation": "fault-and-diagnose",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "version-fixture-remove-failed",
-      "evidenceClass": "real-dpkg-with-controlled-dkms-remove-fault",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-with-controlled-dkms-remove-fault"
     },
     {
       "id": "67",
       "startingState": "repaired-predecessor-removal",
       "operation": "retry-then-successor-install",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms",
-      "checks": [
-        "tests/check_package_lifecycle.py",
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms"
     },
     {
       "id": "68",
       "startingState": "installed",
       "operation": "verify-packaged-runtime-baseline",
-      "disposition": "permitted",
       "exitStatus": 0,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms-with-package-guard",
-      "checks": [
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms-with-package-guard"
     },
     {
       "id": "69",
       "startingState": "installed",
       "operation": "refuse-changed-or-foreign-passive-package-baseline",
-      "disposition": "refused",
       "exitStatus": 1,
       "expectedState": "installed",
-      "evidenceClass": "real-dpkg-dkms-with-controlled-passive-payload-drift",
-      "checks": [
-        "tests/package_lifecycle_linux.py"
-      ]
+      "evidenceClass": "real-dpkg-dkms-with-controlled-passive-payload-drift"
     }
   ],
   "targetQualification": {

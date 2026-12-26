@@ -4,7 +4,7 @@
 import sys as _identity_sys
 from pathlib import Path as _IdentityPath
 _identity_sys.path.insert(0, str(_IdentityPath(__file__).resolve().parents[1]/'scripts'))
-from version_identity import VERSION, DEBIAN, COMPATIBILITY, expand
+from version_identity import VERSION, DEBIAN
 import gzip
 import hashlib
 import lzma
@@ -356,25 +356,13 @@ class Tests(unittest.TestCase):
         self.assertIn('apt-get install -y --no-install-recommends ./*.deb', recipe)
 
     def test_lifecycle_matrix_resolves_complete_expected_states(self):
-        matrix = expand(json.loads((ROOT/'release/package-lifecycle-matrix-v1.json').read_text()))
-        fields = {'packageManager', 'dkms', 'modulesByKernel', 'sourceTree', 'overlays',
-                  'routeRuntime', 'services', 'bootConfiguration', 'ownershipRecords',
-                  'rollbackAvailability', 'operatorAction', 'machineResult', 'executionAuthorization'}
-        for state in matrix['states'].values():
-            self.assertEqual(set(state), fields)
-            self.assertIs(state['executionAuthorization'], False)
-        ids = set()
+        matrix = coverage.matrix()
+        self.assertIs(matrix['invariants']['executionAuthorization'], False)
+        self.assertEqual(set(coverage.catalog()), {str(i) for i in range(1, 70)})
         for case in matrix['cases']:
-            self.assertNotIn(case['id'], ids)
-            ids.add(case['id'])
             self.assertIn(case['expectedState'], matrix['states'])
-            expected = 2 if case['operation'] == 'concurrent-same-version-request' else (0 if case['disposition'] == 'permitted' else 1)
-            self.assertEqual(case['exitStatus'], expected)
-        self.assertEqual({case['disposition'] for case in matrix['cases']}, {'permitted', 'refused'})
-        for case in matrix['cases']:
-            if case['startingState'] in ('partly-configured-or-interrupted-remove',
-                                          'partly-configured-or-interrupted-purge',
-                                          'partly-configured-or-interrupted-remove-depmod'):
+            self.assertIn(case['exitStatus'], (0, 1, 2))
+            if case['startingState'].startswith(('partly-configured-or-interrupted-remove', 'partly-configured-or-interrupted-purge')):
                 self.assertEqual(case['expectedState'], 'absent')
 
     def test_lifecycle_outputs_refuse_another_git_checkout_before_docker(self):
@@ -395,44 +383,6 @@ class Tests(unittest.TestCase):
             self.assertIn('outside every Git checkout', diagnostic.getvalue())
             docker.assert_not_called()
         self.assertFalse((repository/'results').exists())
-
-    def test_results_are_private_with_a_shared_container_directory(self):
-        import subprocess
-        import contextlib
-        import io
-        import stat
-        driver = runpy.run_path(str(ROOT/'tools/run-package-lifecycle.py'))
-        output = self.root/'results'
-        candidate, predecessor = result_inputs(self.root)
-        arguments = ['run-package-lifecycle', '--image', 'unused', '--candidate', str(candidate),
-                     '--predecessor', str(predecessor), '--output', str(output),
-                     '--scenario', 'missing-headers']
-        native = subprocess.run
-
-        def command(argv, **kwargs):
-            if argv[0] == 'docker':
-                self.assertIn(str(output/'pi5-firmware')+':/rp1-board:ro', argv)
-                self.assertIn('/sys:rw,nosuid,nodev,noexec,size=1m', argv)
-                self.assertTrue((output/'pi5-firmware/devicetree/base/model').is_file())
-                supplied = json.loads(next(a.split('=', 1)[1] for a in argv
-                    if a.startswith('RP1_LIFECYCLE_CONTEXT=')))
-                (output/'missing-headers/result.json').write_text(json.dumps(result_value(supplied)))
-                return subprocess.CompletedProcess(argv, 0)
-            return native(argv, **kwargs)
-
-        with patch.object(sys, 'argv', arguments), patch('subprocess.run', side_effect=command), \
-                patch('subprocess.check_output', return_value=json.dumps([{'Id': IMAGE}])), \
-                patch.dict(driver['main'].__globals__, {'source_identity': lambda root: COMMIT,
-                    'attribute': lambda value: [], 'catalog': lambda: {},
-                    'run_owned': command, 'cleanup_owned': lambda *args: {'status': 'absent'}}):
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
-                driver['main']()
-        self.assertEqual(result.exception.code, 0)
-        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE((output/'missing-headers').stat().st_mode), 0o777)
-        report = json.loads((output/'result.json').read_text())
-        self.assertTrue(report['scenarios'][0]['accepted'])
-
 
 COMMIT = 'a' * 40
 IMAGE = 'sha256:' + 'b' * 64
@@ -570,11 +520,20 @@ class ResultTests(unittest.TestCase):
         candidate, predecessor = result_inputs(self.root)
         driver = runpy.run_path(str(ROOT/'tools/run-package-lifecycle.py'))
         native = subprocess.run
-        for fault in ('none', 'missing', 'empty', 'stale', 'source', 'exit', 'cleanup', 'launch-cleanup', 'cancel', 'log-symlink', 'coverage-omission'):
+        for fault in ('none', 'subset', 'input-drift', 'missing', 'empty', 'stale', 'source', 'exit', 'cleanup', 'launch-cleanup', 'cancel', 'log-symlink', 'coverage-omission'):
             output = self.root/fault
             calls = []
+            def inputs(*args):
+                identity = results.input_identity(*args)
+                if calls and fault == 'input-drift':
+                    identity['imageId'] = 'sha256:'+'e'*64
+                return identity
+
             def command(argv, **kwargs):
                 if argv[0] != 'docker': return native(argv, **kwargs)
+                self.assertIn(str(output/'pi5-firmware')+':/rp1-board:ro', argv)
+                self.assertIn('/sys:rw,nosuid,nodev,noexec,size=1m', argv)
+                self.assertTrue((output/'pi5-firmware/devicetree/base/model').is_file())
                 supplied = json.loads(next(a.split('=', 1)[1] for a in argv
                     if a.startswith('RP1_LIFECYCLE_CONTEXT=')))
                 calls.append(supplied['scenario'])
@@ -593,21 +552,26 @@ class ResultTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 1 if broken and fault in ('exit', 'log-symlink') else 0)
             args = ['driver', '--image', 'fixture', '--candidate', str(candidate),
                     '--predecessor', str(predecessor), '--output', str(output)]
+            if fault == 'subset': args += ['--scenario', 'missing-headers']
             diagnostic = io.StringIO()
             with self.subTest(fault=fault), patch.object(sys, 'argv', args), \
                     patch('subprocess.run', side_effect=command), \
                     patch('subprocess.check_output', return_value=json.dumps([{'Id': IMAGE}])), \
-                    patch.dict(driver['main'].__globals__, {'source_identity': lambda root: COMMIT,
+                    patch.dict(driver['main'].__globals__, {'source_identity': lambda root: COMMIT, 'input_identity': inputs,
                     'attribute': lambda value: [], 'catalog': lambda: {'missing': {}} if fault == 'coverage-omission' else {},
                     'run_owned': command, 'cleanup_owned': lambda *args: {
                         'status': 'unresolved' if fault in ('cleanup', 'launch-cleanup') else 'absent',
                         'error': 'cleanup refused'}}), \
                     contextlib.redirect_stdout(diagnostic), self.assertRaises(SystemExit) as caught:
                 driver['main']()
-            self.assertEqual(caught.exception.code, 0 if fault == 'none' else 1)
-            self.assertEqual(tuple(calls), results.SCENARIOS[:1] if fault == 'cancel' else results.SCENARIOS)
+            self.assertEqual(caught.exception.code, 0 if fault in ('none', 'subset') else 1)
+            expected = ('missing-headers',) if fault == 'subset' else results.SCENARIOS
+            self.assertEqual(tuple(calls), expected[:1] if fault == 'cancel' else expected)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((output/calls[0]).stat().st_mode & 0o777, 0o777)
             report = json.loads((output/'result.json').read_text())
-            self.assertEqual(len(report['scenarios']), 1 if fault == 'cancel' else len(results.SCENARIOS))
+            self.assertEqual(len(report['scenarios']), len(calls))
+            self.assertEqual(report['completeMatrix'], fault == 'none')
             self.assertNotIn('PRIVATE DIAGNOSTIC MUST NOT LEAK', diagnostic.getvalue())
             if fault == 'launch-cleanup':
                 self.assertIn('launch refused', report['scenarios'][0]['error'])
@@ -647,6 +611,10 @@ class SummaryTests(unittest.TestCase):
                  'scenarios': [{'scenario': name, 'accepted': True, 'exitStatus': 0,
                                 'cleanup': {'status': 'absent'}} for name in results.SCENARIOS]}
         self.assertEqual(len(summarize(value)), len(results.SCENARIOS))
+        for name in ('header-profiles', 'unpack-recovery'):
+            subset = dict(value, scenarios=[r for r in value['scenarios'] if r['scenario'] != name])
+            with self.assertRaises(ValueError): summarize(subset)
+            with self.assertRaises(ValueError): summarize(dict(subset, completeMatrix=False))
         for defect in ('empty', 'duplicate', 'missing', 'rejected', 'cleanup', 'coverage'):
             changed = copy.deepcopy(value)
             if defect == 'empty': changed['scenarios'] = []
@@ -695,7 +663,8 @@ class MetadataTests(unittest.TestCase):
 def installed_snapshot(version=VERSION, debian=DEBIAN, kernels=coverage.KERNELS):
     return dict(packageManager='ii  '+debian, packageQueryExit=0, dkmsExit=0,
                 sourceTrees=[f'/usr/src/rp1-gpclk-dkms-{version}'],
-                modules=[dict(version=version, installedFileSha256='a'*64,
+                modules=[dict(version=version, installedFileSha256='a'*64, decompressedElfSha256='a'*64,
+                              signer='', signatureKey='', signatureAlgorithm='', signatureHash='',
                               vermagic=kernel+' SMP modversions aarch64', aliases='',
                               controllerInterlock='1' if module == 'rp1_gpclk_dkms' else '',
                               depends='rp1_route_controller' if module == 'rp1_gpclk_dkms' else '',
@@ -704,7 +673,47 @@ def installed_snapshot(version=VERSION, debian=DEBIAN, kernels=coverage.KERNELS)
                 dkms='\n'.join(f'rp1-gpclk-dkms/{version}, {k}, aarch64: installed' for k in kernels))
 
 
+def step(stage, command, before, after, code=0, diagnostic=''):
+    return dict(stage=stage, command=command, before=before, after=after,
+                exitStatus=code, diagnosticTail=diagnostic)
+
+
+def assess_history(scenario, steps):
+    identity = dict(sourceCommit=COMMIT, candidatePackageSha256='c'*64,
+                    predecessorPackageSha256='d'*64, imageId=IMAGE)
+    expected = results.context('1'*32, scenario, identity)
+    wire = json.loads(json.dumps(steps))
+    for step in wire:
+        for obs in (step['before'], step['after']):
+            obs.setdefault('bootSha256', hashlib.sha256(b'# administrator configuration\n').hexdigest())
+            obs.setdefault('modulesUnloaded', True)
+            obs.setdefault('endpointsAbsent', True)
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)/'result.json'
+        path.write_text(json.dumps(results.envelope(expected, 'PASS', None, wire)))
+        return coverage.attribute(results.accept(path, expected, 0))
+
+
 class CoverageTests(unittest.TestCase):
+    def check_history(self, scenario, steps, mutations=()):
+        rows = assess_history(scenario, steps)
+        for i, step in enumerate(steps):
+            for defect in ('command', 'exit', 'omit', 'duplicate', 'order'):
+                changed = json.loads(json.dumps(steps))
+                if defect == 'command': changed[i]['command'][-1] = 'foreign'
+                if defect == 'exit': changed[i]['exitStatus'] ^= 1
+                if defect == 'omit': changed.pop(i)
+                if defect == 'duplicate': changed.insert(i, step)
+                if defect == 'order': changed[i-1], changed[i] = changed[i], changed[i-1]
+                with self.subTest(stage=step['stage'], defect=defect), self.assertRaises(ValueError):
+                    assess_history(scenario, changed)
+        for index, mutation in enumerate(mutations):
+            changed = json.loads(json.dumps(steps))
+            mutation(changed)
+            with self.subTest(scenario=scenario, mutation=index), self.assertRaises(ValueError):
+                assess_history(scenario, changed)
+        return rows
+
     def test_upgrade_admission(self):
         import copy
         fixture = coverage.fixture_identity()
@@ -722,36 +731,28 @@ class CoverageTests(unittest.TestCase):
                        error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
         permit = dict(report, status='permitted', transition='upgrade', routeSelected=False)
         steps = [
-            dict(stage='version-fixture-install', exitStatus=0, after=old,
-                 before=absent, command=original),
-            dict(stage='extract-incoming-upgrade', before=old, after=old, exitStatus=0,
-                 command=['dpkg-deb', '-x', str(coverage.ARCHIVE), str(coverage.INCOMING/'root')]),
-            dict(stage='refuse-incoming-upgrade', command=coverage.GUARD, exitStatus=1,
-                 before=old, after=old, diagnosticTail=json.dumps(refusal)),
-            dict(stage='admit-incoming-upgrade', command=coverage.GUARD, exitStatus=0,
-                 before=old, after=old, diagnosticTail=json.dumps(permit)),
-            dict(stage='passive-version-upgrade', command=['dpkg', '-i', str(coverage.ARCHIVE)],
-                 exitStatus=0, before=old, after=new),
-            dict(stage='refuse-direct-downgrade-before-dpkg', exitStatus=1, before=new, after=new,
-                 command=['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN]),
-            dict(stage='rollback-remove-successor', exitStatus=0, before=new, after=absent, command=purge),
-            dict(stage='failed-rollback', exitStatus=1, before=absent, after=partial, command=original),
-            dict(stage='retry-exact-rollback-configure', exitStatus=0, before=partial, after=old,
-                 command=['dpkg', '--configure', coverage.PACKAGE]),
-            dict(stage='failed-owning-predecessor-removal', exitStatus=1, before=old, after=failed, command=purge),
-            dict(stage='final-predecessor-cleanup', exitStatus=0, before=failed, after=absent, command=purge),
-            dict(stage='successor-clean-install', exitStatus=0, before=absent, after=new,
-                 command=['dpkg', '-i', '/candidate/'+coverage.DEB]),
-            dict(stage='purge', exitStatus=0, before=new, after=absent, command=purge)]
+            step('version-fixture-install', original, absent, old),
+            step('extract-incoming-upgrade', ['dpkg-deb', '-x', str(coverage.ARCHIVE), str(coverage.INCOMING/'root')], old, old),
+            step('refuse-incoming-upgrade', coverage.GUARD, old, old, 1, json.dumps(refusal)),
+            step('admit-incoming-upgrade', coverage.GUARD, old, old, 0, json.dumps(permit)),
+            step('passive-version-upgrade', ['dpkg', '-i', str(coverage.ARCHIVE)], old, new),
+            step('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], new, new, 1),
+            step('rollback-remove-successor', purge, new, absent),
+            step('failed-rollback', original, absent, partial, 1),
+            step('retry-exact-rollback-configure', ['dpkg', '--configure', coverage.PACKAGE], partial, old),
+            step('failed-owning-predecessor-removal', purge, old, failed, 1),
+            step('final-predecessor-cleanup', purge, failed, absent),
+            step('successor-clean-install', ['dpkg', '-i', '/candidate/'+coverage.DEB], absent, new),
+            step('purge', purge, new, absent)]
         def assess(sequence):
-            rows = coverage.attribute(dict(scenario='predecessor', steps=sequence))
+            rows = assess_history('predecessor', sequence)
             self.assertEqual([r['caseId'] for r in rows], ['17', '18', '19', '56', '57', '58', '66', '67'])
             return rows[0]['stepIndices']
         self.assertEqual(assess(steps), [1, 2, 3, 4])
         for i, allowed in ((9, False), (11, True)):
             sequence = json.loads(json.dumps(steps))
             for snapshot in (sequence[i]['after'], sequence[i+1]['before']):
-                snapshot['modules'][0]['installedFileSha256'] = 'b'*64
+                snapshot['modules'][0].update(installedFileSha256='b'*64, decompressedElfSha256='b'*64)
             if allowed:
                 assess(sequence)
             else:
@@ -785,33 +786,23 @@ class CoverageTests(unittest.TestCase):
         new['dkms'] = '\n'.join(reversed(new['dkms'].splitlines()))
         old['modules'][0]['path'] += '.xz'
         self.assertEqual(assess(steps), [1, 2, 3, 4])
-        for i in range(1, len(steps)):
-            for sequence in (steps[:i]+steps[i+1:], steps[:i]+steps[i-1:i]+steps[i:],
-                             steps[:i-1]+[steps[i], steps[i-1]]+steps[i+1:]):
-                with self.assertRaises(ValueError):
-                    assess(sequence)
+        self.check_history('predecessor', steps)
         for key in ('path', 'installedFileSha256'):
             sequence = copy.deepcopy(steps)
             del sequence[0]['after']['modules'][0][key]
             with self.assertRaises(ValueError):
                 assess(sequence)
-        for index, change in ((0, dict(command=['true'])), (1, dict(command=['true'])), (1, dict(exitStatus=1)),
-                              (2, dict(after=absent)), (2, dict(exitStatus=0)), (2, dict(diagnosticTail='{}')),
-                              (3, dict(command=['true'])), (3, dict(exitStatus=1)), (3, dict(after=new)),
+        for index, change in ((2, dict(after=absent)), (2, dict(diagnosticTail='{}')), (3, dict(after=new)),
                               (3, dict(diagnosticTail=json.dumps(dict(permit, transition='same')))),
                               (3, dict(diagnosticTail=json.dumps(dict(permit, error='conflict')))),
-                              (4, dict(command=['dpkg', '-i', 'other'])), (4, dict(before=new)),
-                              (6, dict(command=['true'])), (7, dict(command=['dpkg', '-i', 'other'])),
-                              (8, dict(command=['dpkg', '--configure', 'other'])),
-                              (9, dict(command=['dpkg', '--purge', 'other'])), (9, dict(command=purge+['other'])),
-                              (10, dict(exitStatus=1)), (11, dict(command=original)),
+                              (4, dict(before=new)), (9, dict(command=purge+['other'])), (11, dict(command=original)),
                               (12, dict(after=dict(absent, packageManager='iF  '+DEBIAN, packageQueryExit=0)))):
             sequence = copy.deepcopy(steps)
             sequence[index].update(change)
             with self.assertRaises(ValueError):
                 assess(sequence)
 
-    def test_cleanup_attribution(self):
+    def test_ordered_transitions(self):
         gone = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=1,
                     packageManager='dpkg-query: no packages found matching rp1-gpclk-dkms')
         removed = dict(gone, packageManager='rc  '+DEBIAN, packageQueryExit=0)
@@ -821,9 +812,10 @@ class CoverageTests(unittest.TestCase):
         install = ['dpkg', '-i', '/candidate/'+coverage.DEB]
         purge = ['dpkg', '--purge', package]
         auto = ['dkms', 'autoinstall', '-k', coverage.KERNELS[1]]
-        def step(stage, command, before, after):
-            return dict(stage=stage, command=command, before=before, after=after, exitStatus=0)
         clean = [
+            step('extract-incoming-control', ['dpkg-deb', '-e', install[-1], '/tmp/incoming-control'], gone, gone),
+            step('isolated-incoming-preflight', ['env', 'PYTHONPATH=/tmp/foreign-python', 'sh', '-c',
+                 'cd /tmp/foreign-python && exec /tmp/incoming-control/preinst install'], gone, gone),
             step('clean-install', install, gone, full),
             step('repeat-install', install, full, full),
             step('apt-reinstall', ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall', '-y', 'install', install[-1]], full, full),
@@ -841,53 +833,137 @@ class CoverageTests(unittest.TestCase):
             step('kernel-removal', ['dkms', 'remove', '-m', package, '-v', VERSION, '-k', coverage.KERNELS[1]], full, one),
             step('kernel-readdition', auto, one, full),
             step('purge', purge, full, gone)]
-        for scenario, steps, index in (('clean-cycle', clean, 5), ('multi-kernel', multi, 1)):
-            value = dict(scenario=scenario, steps=steps)
-            rows = coverage.attribute(value)
-            for i in {i for row in rows for i in row['stepIndices']} | {len(steps)-1}:
-                changed = json.loads(json.dumps(value))
-                changed['steps'][i]['command'][-1] = 'foreign'
-                with self.subTest(scenario=scenario, stage=steps[i]['stage']), self.assertRaises(ValueError):
-                    coverage.attribute(changed)
-            for change in (dict(after=removed), dict(command=['dpkg', '--purge', 'other'])):
-                changed = json.loads(json.dumps(value))
-                changed['steps'][index].update(change)
-                changed['steps'][index+1]['before'] = changed['steps'][index]['after']
-                with self.subTest(scenario=scenario, change=change), self.assertRaises(ValueError):
-                    coverage.attribute(changed)
+        held = dict(full, packageManager='iF  '+DEBIAN, modules=[], dkms=f'{package}/{VERSION}: added')
+        self.check_history('package-lock', [step('initial-install', install, gone, full),
+            step('refuse-concurrent-same-version', install, held, held, 2, 'dpkg: frontend lock was locked'),
+            multi[-1]], [lambda s: s[1].update(diagnosticTail='clock failed')])
 
-    def test_signed_purges(self):
-        gone = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=0, packageManager='pn')
-        steps = []
-        for suffix in ('', '.gz', '.xz', '.zst'):
-            signed = installed_snapshot()
-            for module in signed['modules']:
-                module['path'] += suffix
-                module['signer'] = 'fixture'
-            steps.append(dict(stage='signed-install-.ko'+suffix, command=['dpkg', '-i', '/candidate/'+coverage.DEB],
-                              before=gone, after=signed, exitStatus=0))
-            steps.append(dict(stage='remove-.ko'+suffix, command=['dpkg', '--purge', coverage.PACKAGE],
-                              before=signed, after=gone, exitStatus=0))
-        refusal = dict(steps[2], stage='refuse-native-gzip-without-zlib', exitStatus=1, after=gone)
-        for middle in ([], steps[3:4], steps[2:3], [refusal]+steps[2:4],
-                       [dict(refusal, exitStatus=0)], [dict(refusal, after=steps[2]['after'])]):
-            with self.assertRaises(ValueError):
-                coverage.attribute(dict(scenario='compression-signing', steps=steps[:2]+middle+steps[4:]))
-        for change in (dict(signer=''), dict(path=steps[0]['after']['modules'][0]['path'])):
-            changed = json.loads(json.dumps(steps))
-            changed[2]['after']['modules'][0].update(change)
-            with self.assertRaises(ValueError):
-                coverage.attribute(dict(scenario='compression-signing', steps=changed))
-        for selected in (steps, steps[:2]+[refusal]+steps[4:]):
-            value = dict(scenario='compression-signing', steps=selected)
-            purges = [i for i, step in enumerate(selected) if step['stage'].startswith('remove-')]
-            for row in coverage.attribute(value):
-                self.assertEqual(row['stepIndices'], purges)
-            for i in purges:
-                selected[i]['after'] = dict(gone, packageManager='rc  '+DEBIAN)
-                with self.subTest(stage=selected[i]['stage']), self.assertRaises(ValueError):
-                    coverage.attribute(value)
-                selected[i]['after'] = gone
+        unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
+        self.check_history('dependency-recovery', [
+            step('remove-test-dependency', ['dpkg', '--remove', 'adduser'], gone, gone),
+            step('dependency-configure-refusal', install, gone, unpacked, 1, 'depends on adduser; however:'),
+            step('restore-exact-dependency', ['dpkg', '-i', '/opt/lifecycle-inputs/adduser_3_all.deb'], unpacked, unpacked),
+            step('retry-after-dependency-repair', ['dpkg', '--configure', package], unpacked, full), multi[-1]],
+            [lambda s: s[1].update(diagnosticTail='depends on adduser-extra')])
+
+        def propagate(i, **fields):
+            def mutate(steps):
+                for obs in (steps[i]['after'], steps[i+1]['before']):
+                    obs.update(fields)
+            return mutate
+
+        def drift(i, *fields):
+            def mutate(steps):
+                for obs in (steps[i]['after'], steps[i+1]['before']):
+                    obs['modules'][0].update(dict.fromkeys(fields, 'b'*64))
+            return mutate
+
+        error = ('\nError! Could not locate dkms.conf file.\nFile: '
+                 f'/var/lib/dkms/{package}/{VERSION}/source/dkms.conf does not exist.\n')
+        missing = dict(full, dkms='\n'.join(line+error for line in full['dkms'].splitlines()).strip())
+        repairs = [step('initial-install', install, gone, full),
+                   step('repair-missing-package_preflight.py', install, full, full),
+                   step('repair-missing-dkms.conf', install, missing, full), multi[-1]]
+        self.check_history('missing-payload', repairs, [
+            lambda s: s[2]['before'].update(dkms=missing['dkms'].replace('installed', 'built')),
+            lambda s: s[2]['before'].update(dkms=missing['dkms'].replace('dkms.conf', 'other'))])
+
+        wrong = 'ii  9.9.9-1'
+        hashes = ('installedFileSha256', 'decompressedElfSha256')
+        self.check_history('clean-cycle', clean, [
+            lambda s: s.insert(6, s.pop(8)), lambda s: s[3]['before'].update(packageManager=wrong),
+            propagate(2, packageManager=wrong), drift(3, *hashes), propagate(7, **removed),
+            lambda s: s[5]['before']['modules'].__setitem__(1, s[5]['before']['modules'][0]),
+            lambda s: s[5]['before'].update(modules=full['modules'][:-1]),
+            lambda s: s[5]['before'].update(dkms=''), lambda s: s[4]['after'].update(bootSha256='0'*64)])
+        damaged = clean[5]['before']
+        damaged['dkms'] = damaged['dkms'].replace('installed\n', 'installed (Differences between built and installed modules)\n')
+        assess_history('clean-cycle', clean)
+        multi[4]['after'] = dict(full, dkms='\n'.join(reversed(full['dkms'].splitlines())))
+        self.check_history('multi-kernel', multi, [
+            lambda s: s.insert(3, s.pop(5)), propagate(1, **removed), propagate(2, **full),
+            *(drift(i, *keys) for i in (3, 4, 5, 6) for keys in (hashes[:1], hashes[1:], hashes))])
+        failed = dict(full, modules=[], dkms='', packageManager='ri  '+DEBIAN)
+        remove = ['dpkg', '--remove', package]
+        retry = [step('install-before-remove-fault', install, gone, full),
+                 step('injected-remove-depmod', remove, full, failed, 1, 'injected depmod failure'),
+                 step('retry-remove', remove, failed, removed), step('purge', purge, removed, gone)]
+        self.check_history('fault-remove-depmod', retry, [lambda s: s[1].update(diagnosticTail='')])
+        unpacked = dict(full, modules=[], dkms='', packageManager='iU  '+DEBIAN)
+        unpack = [step('interrupted-before-configure', ['dpkg', '--unpack', install[-1]], gone, unpacked),
+                  step('recover-configure', ['dpkg', '--configure', package], unpacked, full), multi[-1]]
+        self.assertEqual(self.check_history('unpack-recovery', unpack, [
+            propagate(0, **gone), propagate(1, **gone), propagate(0, packageManager='iF  '+DEBIAN),
+            propagate(0, sourceTrees=[]), propagate(0, dkms=full['dkms']), propagate(0, modules=full['modules'])]), [])
+        headers = [step('extract-build-inputs', ['dpkg-deb', '-x', install[-1], '/tmp/profile-payload'], gone, gone)]
+        for k in coverage.KERNELS:
+            for profile in ('0', '1'):
+                directory = '/tmp/profile-'+k+'-'+profile
+                headers.append(step('build-'+k+'-'+profile, ['make', '-C', directory, 'KERNEL_BUILD=/lib/modules/'+k+'/build',
+                                    'RP1_RUNTIME_CONTROLLER='+profile], gone, gone))
+                for module in ['rp1_gpclk_dkms']+(['rp1_route_controller'] if profile == '1' else []):
+                    headers.append(step('validate-'+k+'-'+module+'-'+profile, ['python3', '/source/tests/check_built_module.py',
+                                        directory+'/'+module+'.ko', '--kernel-release', k], gone, gone))
+        self.assertEqual(self.check_history('header-profiles', headers, [
+            lambda s: s[-1]['command'].__setitem__(-1, coverage.KERNELS[0]),
+            lambda s: s[1]['command'].__setitem__(2, '/other')]), [])
+
+        signed = [step('build-foreign-fixture-'+k, ['make', '-C', '/lib/modules/'+k+'/build',
+                        'M=/tmp/foreign-module-'+k, 'modules'], gone, gone) for k in coverage.KERNELS]
+        for ext in ('', '.gz', '.xz', '.zst'):
+            build = installed_snapshot()
+            for m in build['modules']:
+                m.update(path=m['path']+ext, signer='Disposable-lifecycle-test', signatureAlgorithm='PKCS#7',
+                         signatureKey='01:23', signatureHash='sha256', installedFileSha256=('c' if ext else 'a')*64)
+            if ext == '.gz':
+                signed.append(step('compression-capabilities', ['modinfo', '--version'], gone, gone,
+                                   0, 'kmod version 34.2\n+ZSTD +XZ +ZLIB +OPENSSL'))
+            signed.append(step('signed-install-.ko'+ext, install, gone, build))
+            if not ext:
+                broken = json.loads(json.dumps(build))
+                broken['modules'][0].update(dict.fromkeys(hashes, 'd'*64))
+                signed.append(step('refuse-corrupt-signature', ['python3', '-I',
+                    '/usr/libexec/rp1-gpclk-dkms/package_indices.py'], broken, broken, 4, 'CMS Verification failure'))
+            signed.append(step('exact-dkms-noop-.ko'+ext, ['dkms', 'install', '-m', package, '-v', VERSION,
+                               '-k', coverage.KERNELS[0]], build, build))
+            signed.append(step('remove-.ko'+ext, purge, build, gone))
+        def blank_key(steps):
+            for item in steps:
+                for side in ('before', 'after'):
+                    for module in item[side]['modules']:
+                        module['signatureKey'] = ' '
+
+        rows = self.check_history('compression-signing', signed, [
+            blank_key, lambda s: s[3].update(diagnosticTail='notcms verification failures'),
+            lambda s: s[3].update(diagnosticTail=''), lambda s: s[3].update(before=s[2]['after'], after=s[2]['after']),
+            lambda s: s[8]['after']['modules'][0].update(signer=''),
+            lambda s: [x['modules'][0].update(signer='') for x in (s[8]['after'], s[9]['before'])],
+            *(drift(i, *keys) for i in (4, 8, 11, 14) for keys in (hashes[:1], hashes[1:], hashes)),
+            lambda s: s[15].update(after=removed), *(propagate(i, **removed) for i in (5, 9, 12))])
+        self.assertEqual([r['stepIndices'] for r in rows], [[5, 9, 12, 15]]*2)
+        report = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False,
+                      status='refused', error='native kmod lacks required compression support: +ZLIB')
+        query = dict(signed[6], diagnosticTail=signed[6]['diagnosticTail'].replace('+ZLIB', '-ZLIB'))
+        refusal = step('refuse-native-gzip-without-zlib', install, gone, gone, 1,
+                       'dpkg: preparing unpack\n'+json.dumps(report)+'\ndpkg: error')
+        unsupported = signed[:6]+[query, refusal]+signed[10:]
+        rows = self.check_history('compression-signing', unsupported, [
+            lambda s: s.__setitem__(6, signed[6]), lambda s: s[6].update(diagnosticTail=''),
+            lambda s: s[6].update(diagnosticTail=query['diagnosticTail']+' +ZLIB'),
+            lambda s: s[7].update(after=full),
+            *(lambda s, text=text: s[7].update(diagnosticTail=text) for text in (
+                'dpkg: error: cannot access archive: No such file or directory', json.dumps(dict(report, error='unrelated')),
+                json.dumps(dict(report, executionAuthorized=True)), refusal['diagnosticTail']+'\n'+json.dumps(report)))])
+        self.assertEqual([r['stepIndices'] for r in rows], [[5, 10, 13]]*2)
+
+    def test_runner_evidence(self):
+        stage = 'refuse-native-gzip-without-zlib'
+        report = json.dumps(dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack',
+            executionAuthorized=False, status='refused', error='native kmod lacks required compression support: +ZLIB'))
+        output = 'preparing\n'+report+'\n'+'x'*9000
+        self.assertEqual(coverage.diagnostic_tail(stage, output), report)
+        with self.assertRaises(ValueError): coverage.diagnostic_tail(stage, output+'\n'+report)
+        with self.assertRaises(ValueError): coverage.diagnostic_tail('compression-capabilities', output)
 
     def test_native_states(self):
         removed = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=0,
@@ -921,31 +997,16 @@ class CoverageTests(unittest.TestCase):
             self.assertFalse(coverage.state_is(name, {}, dict(failed, dkms='other/1: added')))
 
     def test_independent_preinstall_vector_and_adversaries(self):
-        import copy
-        absent = {'packageManager': 'in', 'packageQueryExit': 0, 'modules': [], 'dkms': '', 'dkmsExit': 0, 'sourceTrees': [],
-                  'bootSha256': 'a'*64, 'endpointsAbsent': True, 'modulesUnloaded': True}
-        installed = dict(absent, **installed_snapshot())
-        steps = [
-            {'stage': 'interrupted-preinstall', 'command': ['dpkg', '-i', '/candidate/'+coverage.DEB],
-             'exitStatus': 1, 'before': absent, 'after': absent},
-            {'stage': 'retry-preinstall', 'command': ['dpkg', '-i', '/candidate/'+coverage.DEB],
-             'exitStatus': 0, 'before': absent, 'after': installed},
-            {'stage': 'purge', 'command': ['dpkg', '--purge', 'rp1-gpclk-dkms'],
-             'exitStatus': 0, 'before': installed, 'after': absent}]
-        value = {'scenario': 'fault-preinstall', 'steps': steps}
-        self.assertEqual([row['caseId'] for row in coverage.attribute(value)], ['34', '35'])
-        for defect in ('missing', 'duplicate', 'context', 'command', 'exit', 'state', 'starting', 'cleanup'):
-            changed = copy.deepcopy(value)
-            if defect == 'missing': changed['steps'].pop(0)
-            if defect == 'duplicate': changed['steps'].insert(0, changed['steps'][0])
-            if defect == 'context': changed['scenario'] = 'fault-inventory'
-            if defect == 'command': changed['steps'][0]['command'] = ['true']
-            if defect == 'exit': changed['steps'][0]['exitStatus'] = 0
-            if defect == 'state': changed['steps'][1]['after']['modules'] = []
-            if defect == 'starting': changed['steps'][0]['before']['modules'] = [{'version': '0.9.0'}]
-            if defect == 'cleanup': changed['steps'].pop()
-            with self.subTest(defect=defect), self.assertRaises(ValueError): coverage.attribute(changed)
-        self.assertEqual(set(coverage.catalog()), {str(i) for i in range(1, 70)})
+        absent = dict(packageManager='in', packageQueryExit=0, modules=[], dkms='', dkmsExit=0, sourceTrees=[])
+        full = installed_snapshot()
+        install = ['dpkg', '-i', '/candidate/'+coverage.DEB]
+        steps = [step('interrupted-preinstall', install, absent, absent, 1, 'injected preinstall Python boundary failure'),
+                 step('retry-preinstall', install, absent, full),
+                 step('purge', ['dpkg', '--purge', coverage.PACKAGE], full, absent)]
+        rows = self.check_history('fault-preinstall', steps, [
+            lambda s: s[1]['after'].update(modules=[]), lambda s: s[0]['before'].update(modules=[{}])])
+        self.assertEqual([r['caseId'] for r in rows], ['34', '35'])
+        with self.assertRaises(ValueError): assess_history('fault-inventory', steps)
 
 
 class ProcessTests(unittest.TestCase):

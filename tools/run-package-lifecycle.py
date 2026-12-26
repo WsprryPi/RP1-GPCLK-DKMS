@@ -125,15 +125,14 @@ def execute(cancellation):
             break
     passed = len(results) == len(requested) and all(r['accepted'] for r in results)
     covered = {item['caseId'] for row in results if row['accepted'] for item in row['obligations']}
-    complete = covered == set(catalog())
     if args.scenario == 'all':
-        passed = passed and complete
+        passed = passed and covered == set(catalog())
     if passed:
         passed = input_identity(args.candidate, args.predecessor, identity['Id'],
                                 source_identity(ROOT)) == inputs
     (output/'result.json').write_text(json.dumps({'status': 'PASS' if passed else 'FAIL',
         'runId': run_id, 'identity': inputs, 'imageId': identity['Id'],
-        'completeMatrix': complete, 'coveredCaseIds': sorted(covered, key=int),
+        'completeMatrix': passed and args.scenario == 'all', 'coveredCaseIds': sorted(covered, key=int),
         'scenarios': results, 'targetQualification': False,
         'wsprrypiAcceptance': False, 'rfQualification': False}, indent=2)+'\n')
     raise SystemExit(0 if passed else 1)

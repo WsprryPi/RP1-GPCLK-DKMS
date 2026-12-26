@@ -84,7 +84,8 @@ def main():
         original = lifecycle.installed(run('install-A','dpkg','-i',str(packages[VERSION])))
         stamps={m['path']:Path(m['path']).stat().st_mtime_ns for m in original['modules']}
         preflight(VERSION)
-        lifecycle.installed(run('repeat-A','dpkg','-i',str(packages[VERSION])))
+        from lifecycle_coverage import preserved
+        preserved(original, lifecycle.installed(run('repeat-A','dpkg','-i',str(packages[VERSION]))))
         assert stamps == {p:Path(p).stat().st_mtime_ns for p in stamps}, 'repeat rebuilt installed modules'
         run('preflight-same-version-replacement','python3','-I',str(sources[VERSION]/'scripts/package_preflight.py'),
             'unpack','--package',str(conflict))
@@ -95,7 +96,7 @@ def main():
         stamps={m['path']:Path(m['path']).stat().st_mtime_ns for m in replacement['modules']}
         Path('/usr/libexec/rp1-gpclk-dkms/version_identity.py').unlink()
         preflight(VERSION)
-        lifecycle.installed(run('repair-missing-identity-helper','dpkg','-i',str(packages[VERSION])))
+        preserved(replacement, lifecycle.installed(run('repair-missing-identity-helper','dpkg','-i',str(packages[VERSION]))))
         assert stamps == {p:Path(p).stat().st_mtime_ns for p in stamps}, 'helper repair rebuilt modules'
         assert not Path('/usr/libexec/rp1-gpclk-dkms/__pycache__').exists(), 'unowned helper bytecode'
         preflight(successor)
