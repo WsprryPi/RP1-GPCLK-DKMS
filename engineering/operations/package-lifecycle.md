@@ -323,11 +323,9 @@ Interrupted upgrades require only the successor source and added registration,
 the exact half-configured Debian revision, successful queries and no modules.
 Persistent compiler and depmod injections remain active through the failed command.
 
-The dependency recovery fixture removes zstd, a direct dependency that the
-incoming guard does not need on the uncompressed test image. The image stores
-the matching Debian archive as `/opt/lifecycle-inputs/zstd.deb`. Recovery
-requires the package-specific dpkg dependency refusal and an unpacked package
-without DKMS effects before restoration and configuration.
+The image build obtains `/opt/lifecycle-inputs/zstd.deb` from authenticated APT inputs. Before removing zstd, the fixture requires a regular file without a symlink and compares its package name, version, and architecture with the installed dependency. The incoming guard can run without zstd on this uncompressed image. Restoration requires the package-specific dependency refusal and an unpacked package without DKMS effects.
+
+External admission requires one unpack result matching the intended transition, unchanged provider observations, and unchanged archive bytes before dpkg runs. A downgrade must return the owning-removal refusal. Embedded unpack reports must agree with successful operations and dependency refusals before output is shortened. A failed installed-file probe can trigger a legitimate same-version repair.
 
 When an operation reports completed index updates, each reported depmod
 command must succeed for the observed kernels. Failed updates cannot establish
@@ -340,7 +338,7 @@ fixture can instead leave an unsigned clock or fail certificate decoding.
 The inventory fault identifies the injected file in the DKMS cache. Lock
 contention requires the dpkg frontend lock error.
 
-Each signed variant must survive its exact DKMS install before immediate purge.
+Each signed variant must report successful verification of every observed module with the same certificate across the entire fixture. Each variant must survive its exact DKMS install before immediate purge.
 The raw clock corruption must trigger CMS verification failure and be restored
 before that install. A successful kmod query selects the gzip branch. Without
 zlib the runner retains the unique unpack guard report from the merged output

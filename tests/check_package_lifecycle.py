@@ -785,14 +785,68 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(assess_history('unpack-recovery', steps), [])
         for change in (dict(operation='remove'), dict(operation='upgrade'), dict(executionAuthorized=True),
                        dict(results=results[:1]), dict(results=results[::-1]), dict(signatures=[{}]),
+                       completion(modules=full['modules']),
                        dict(results=[dict(results[0], exitStatus=64), results[1]])):
             steps[1]['diagnosticTail'] = json.dumps(dict(report, **change))
-            with self.assertRaisesRegex(ValueError, 'index|depmod|signed modules'):
+            with self.assertRaisesRegex(ValueError, 'index|depmod|signed module'):
                 assess_history('unpack-recovery', steps)
         for text in (failure('inventory', 1, 'unexpected'), '\n'.join([json.dumps(report)]*2)):
             steps[1]['diagnosticTail'] = text
             with self.assertRaisesRegex(ValueError, 'index'):
                 assess_history('unpack-recovery', steps)
+
+    def test_external_admission(self):
+        import package_lifecycle_linux as life
+        from package_upgrade_linux import admit
+        state = installed_snapshot()
+        permit = dict(coverage.PREFLIGHT, status='permitted', transition='upgrade', routeSelected=False)
+        refused = dict(coverage.PREFLIGHT, status='refused',
+                       error='downgrade requires explicit owning removal and reinstall')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(life, 'STEPS', []):
+            path = put(Path(tmp), 'candidate.deb')
+            def run(stage, cmd, expected):
+                self.assertEqual(cmd[-1], path)
+                self.assertEqual(expected, int(stage == 'refuse-downgrade'))
+                life.STEPS.append(step(stage, cmd, state, state, expected, text))
+                if swap:
+                    path.write_bytes(b'changed')
+            with patch.object(life, 'run', run):
+                swap = False
+                for transition in ('install', 'same', 'replace', 'upgrade', None):
+                    text = json.dumps(dict(permit, transition=transition) if transition else refused)
+                    admit(life, path.parent, path, transition)
+                for text in ('', json.dumps(refused), json.dumps(dict(permit, transition='same')),
+                             json.dumps(permit)+'\n'+json.dumps(refused)):
+                    with self.assertRaises(ValueError):
+                        admit(life, path.parent, path, 'upgrade')
+                swap, text = True, json.dumps(permit)
+                with self.assertRaisesRegex(ValueError, 'admitted package changed'):
+                    admit(life, path.parent, path, 'upgrade')
+
+    def test_dependency_identity_before_removal(self):
+        import package_lifecycle_linux as life
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp, patch.object(life, 'run', side_effect=AssertionError('remove')) as run:
+            path = put(Path(tmp), 'zstd.deb')
+            link = path.with_suffix('.link')
+            link.symlink_to(path)
+            for bad in (link, path.with_suffix('.missing')):
+                with self.assertRaisesRegex(ValueError, 'repair archive'):
+                    life.dependency_recovery(bad)
+            name = 'zstd 1.2-3 arm64'
+            for code, archived in [(1, name), (0, ''), (0, 'zstd 1.2-4 arm64'), (0, 'other 1.2-3 arm64'),
+                                   (0, 'zstd 1.2-3 armhf'), (0, name)]:
+                with patch.object(life, 'raw', side_effect=[
+                        SimpleNamespace(returncode=0, stdout='installed '+name),
+                        SimpleNamespace(returncode=code, stdout=archived)]):
+                    if code or archived != name:
+                        with self.assertRaisesRegex(ValueError, 'dependency archive'):
+                            life.dependency_recovery(path)
+                        run.assert_not_called()
+                    else:
+                        with self.assertRaisesRegex(AssertionError, 'remove'):
+                            life.dependency_recovery(path)
+                        run.assert_called_once_with('remove-test-dependency', ['dpkg', '--remove', 'zstd'])
 
     def test_recovery(self):
         import package_lifecycle_linux as life
@@ -998,12 +1052,28 @@ class CoverageTests(unittest.TestCase):
                 'clock failed', 'dpkg: error: cannot access archive /tmp/lock: No such file or directory')])
 
         unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
+        permit = json.dumps(dict(coverage.PREFLIGHT, status='permitted', transition='install', routeSelected=False))
+        refusal = json.dumps(dict(coverage.PREFLIGHT, status='refused', error='foreign overlay'))
+        wrong = json.dumps(dict(json.loads(refusal), operation='configure'))
+        for prefix in (permit, refusal, wrong, permit+'\n'+refusal):
+            clean[2]['diagnosticTail'] = prefix+'\n'+json.dumps(completion())
+            if prefix == permit:
+                assess_history('clean-cycle', clean)
+            else:
+                with self.assertRaisesRegex(ValueError, 'unpack'):
+                    assess_history('clean-cycle', clean)
+        clean[2]['diagnosticTail'] = ''
+        probe = dict(json.loads(refusal), operation='installed', error='module missing; native DKMS repair required')
+        same = dict(json.loads(permit), transition='same')
+        clean[5]['diagnosticTail'] = '\n'.join(map(json.dumps, [same, probe, completion()]))
+        assess_history('clean-cycle', clean)
         self.check_history('dependency-recovery', [
             step('remove-test-dependency', ['dpkg', '--remove', 'zstd'], gone, gone),
             step('dependency-configure-refusal', install, gone, unpacked, 1, ' '+package+' depends on zstd; however:'),
             step('restore-exact-dependency', ['dpkg', '-i', '/opt/lifecycle-inputs/zstd.deb'], unpacked, unpacked),
             step('retry-after-dependency-repair', ['dpkg', '--configure', package], unpacked, full), multi[-1]],
-            [lambda s: s[1].update(diagnosticTail='other depends on zstd; however:'),
+            [lambda s: s[1].update(diagnosticTail=refusal+'\n'+s[1]['diagnosticTail']),
+             lambda s: s[1].update(diagnosticTail='other depends on zstd; however:'),
              lambda s: s[1].update(diagnosticTail=package+' depends on zstd-extra; however:'),
              lambda s: s[2]['command'].__setitem__(-1, '/opt/lifecycle-inputs/other.deb')])
 
@@ -1091,7 +1161,7 @@ class CoverageTests(unittest.TestCase):
             if ext == '.gz':
                 signed.append(step('compression-capabilities', ['modinfo', '--version'], gone, gone,
                                    0, 'kmod version 34.2\n+ZSTD +XZ +ZLIB +OPENSSL'))
-            signed.append(step('signed-install-.ko'+ext, install, gone, build))
+            signed.append(step('signed-install-.ko'+ext, install, gone, build, 0, json.dumps(completion(modules=build['modules']))))
             if not ext:
                 broken = json.loads(json.dumps(build))
                 broken['modules'][0].update(dict.fromkeys(hashes, 'd'*64))
@@ -1104,8 +1174,14 @@ class CoverageTests(unittest.TestCase):
             signed.append(step('exact-dkms-noop-.ko'+ext, ['dkms', 'install', '-m', package, '-v', VERSION,
                                '-k', coverage.KERNELS[0]], build, build))
             signed.append(step('remove-.ko'+ext, purge, build, gone))
-        report = completion(modules=signed[2]['after']['modules'])
-        signed[2]['diagnosticTail'] = json.dumps(report)
+        report = json.loads(signed[2]['diagnosticTail'])
+        changed = json.loads(json.dumps(signed))
+        other = json.loads(changed[10]['diagnosticTail'])
+        for sig in other['signatures']:
+            sig['certificateSha256'] = 'e'*64
+        changed[10]['diagnosticTail'] = json.dumps(other)
+        with self.assertRaisesRegex(ValueError, 'certificate changed'):
+            assess_history('compression-signing', changed)
         for change in (dict(signatures=[]), dict(signatures=[dict(report['signatures'][0], certificateSha256='e'*64),
                                                            *report['signatures'][1:]])):
             changed = json.loads(json.dumps(signed))

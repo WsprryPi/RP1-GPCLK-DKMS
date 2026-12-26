@@ -283,9 +283,13 @@ def packaged_runtime_baseline():
     cleanup('purge-after-payload-check')
 
 
-def dependency_recovery():
-    archive = Path('/opt/lifecycle-inputs/zstd.deb')
-    require(archive.is_file(), 'official dependency repair archive required')
+def dependency_recovery(archive=Path('/opt/lifecycle-inputs/zstd.deb')):
+    require(archive.is_file() and not archive.is_symlink(), 'official dependency repair archive required')
+    fmt = '${Package} ${Version} ${Architecture}'
+    installed_zstd = raw(['dpkg-query', '-W', '-f=${db:Status-Status} '+fmt, 'zstd'])
+    archived = raw(['dpkg-deb', '--show', '--showformat='+fmt, str(archive)])
+    require(installed_zstd.returncode == archived.returncode == 0 and archived.stdout
+            and 'installed '+archived.stdout == installed_zstd.stdout, 'dependency archive differs from installed zstd')
     run('remove-test-dependency', ['dpkg', '--remove', 'zstd'])
     state = run('dependency-configure-refusal', ['dpkg', '-i', DEB], 1)
     require(state_is('dependency-unconfigured', {}, state), 'unexpected dependency failure state')

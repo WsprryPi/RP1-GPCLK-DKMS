@@ -41,6 +41,11 @@ MODULE_FIELDS = set(FIELDS) | {'path', 'installedFileSha256', 'decompressedElfSh
 HASH = re.compile('[a-f0-9]{64}')
 PREFLIGHT = dict(contract='rp1-gpclk-package-preflight-v1', operation='unpack', executionAuthorized=False)
 
+# Transitions that run the outgoing index update before configuration.
+REPLACEMENTS = {'replace-same-version-build': 'replace', 'passive-version-upgrade': 'upgrade',
+                'upgrade-A-to-B': 'upgrade', 'upgrade-packaging-revision': 'upgrade',
+                'interrupted-upgrade': 'upgrade'}
+
 @cache
 def fixture_identity():
     return decode(MATRIX.with_name('lifecycle-version-fixture-v1.json').read_text())
@@ -129,6 +134,12 @@ def state_is(name, before, after, version=VERSION, debian=DEBIAN):
         return not modules and dkms in (f'{PACKAGE}/{version}, {k}, aarch64: built' for k in KERNELS)
     return name in ('failed-add', 'failed-remove-index', 'partial') and not modules and not dkms
 
+def unpack_report(report, transition=None, error=None):
+    expected = (dict(PREFLIGHT, status='refused', error=error) if error else
+                dict(PREFLIGHT, status='permitted', transition=transition, routeSelected=False))
+    require(report == expected and report['executionAuthorized'] is False
+            and report.get('routeSelected', False) is False, 'unexpected unpack report')
+
 def check_admission(step, predecessor):
     require(state_is('version-fixture', {}, predecessor)
             and ordered(step['before']) == ordered(step['after']) == ordered(predecessor),
@@ -141,12 +152,8 @@ def check_admission(step, predecessor):
     refused = stage == 'refuse-incoming-upgrade'
     require((refused or stage == 'admit-incoming-upgrade') and step['command'] == GUARD
             and step['exitStatus'] == int(refused), 'wrong incoming guard or exit')
-    expected = (dict(PREFLIGHT, status='refused',
-                     error='foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo')
-                if refused else dict(PREFLIGHT, status='permitted', transition='upgrade', routeSelected=False))
-    report = decode(step['diagnosticTail'])
-    require(report == expected and report['executionAuthorized'] is False
-            and report.get('routeSelected', False) is False, 'unexpected upgrade admission report')
+    error = 'foreign package descendant preserved: /usr/lib/rp1-gpclk-dkms/overlays/foreign.dtbo'
+    unpack_report(decode(step['diagnosticTail']), 'upgrade', error if refused else None)
 
 def preserved(before, after):
     require(ordered(before) == ordered(after), 'provider changed across exact operation')
@@ -171,12 +178,15 @@ def gzip_supported(step):
             'unavailable or contradictory kmod capabilities')
     return '+ZLIB' in flags
 
-def diagnostic_tail(stage, output, step=None, validate=None):
+def diagnostic_tail(stage, output, step=None, validate=None, certificates=None):
     reports = [decode(line) for line in output.splitlines() if re.match(r'\s*(?:\{|\[\s*[\]{}])', line)]
     require(all(isinstance(r, dict) for r in reports), 'invalid report type')
     if validate:
         for report in reports:
             validate(report)
+    if step and step['command'][:2] == ['python3', '-I'] and 'unpack' in step['command']:
+        require(len(output) <= 8192 and len(reports) == 1, 'missing or conflicting admission')
+        return output
     if stage == 'compression-capabilities':
         require(len(output) <= 8192, 'truncated capability query')
     if stage == 'refuse-concurrent-same-version':
@@ -188,8 +198,19 @@ def diagnostic_tail(stage, output, step=None, validate=None):
                      'interrupted-inventory', 'refuse-native-signing-warning',
                      'injected-depmod', 'injected-remove-depmod'):
         indices = [r for r in reports if r.get('contract') == 'rp1-gpclk-package-indices-v1']
-        if indices:
-            check_indices(indices, step)
+        guards = [r for r in reports if r.get('contract') == PREFLIGHT['contract']]
+        if guards and step and (not step['exitStatus'] or stage == 'dependency-configure-refusal'):
+            transition = REPLACEMENTS.get(stage, 'same' if step['before']['modules'] else 'install')
+            # postinst probes installed files before deciding whether to rebuild.
+            if guards[-1].get('operation') == 'installed':
+                probe = guards.pop()
+                require(transition in ('same', 'replace') and probe.get('executionAuthorized') is False
+                        and probe.get('status') in ('permitted', 'refused'), 'unexpected installed probe')
+            require(len(guards) <= 1, 'conflicting unpack reports')
+            if guards:
+                unpack_report(guards[0], transition)
+        if indices or stage.startswith('signed-install-'):
+            check_indices(indices, step, certificates)
             output = '\n'.join(map(json.dumps, indices))
             require(len(output) <= 8192, 'oversized index evidence')
         if stage == 'dependency-configure-refusal':
@@ -201,25 +222,20 @@ def diagnostic_tail(stage, output, step=None, validate=None):
         expected = dict(PREFLIGHT, status='refused', error='native kmod lacks required compression support: +ZLIB')
     else:
         if stage in ('interrupted-inventory', 'refuse-native-signing-warning') and len(reports) == 2:
-            admission = reports.pop(0)
-            require(admission == dict(PREFLIGHT, status='permitted', routeSelected=False, transition='install')
-                    and admission['executionAuthorized'] is admission['routeSelected'] is False, 'invalid unpack report')
+            unpack_report(reports.pop(0), 'install')
         expected = index_failure(stage, reports[0] if reports else None, step and step['after'])
     require(reports == [expected] and reports[0]['executionAuthorized'] is False, 'wrong report '+stage)
     evidence = json.dumps(reports[0])
     require(len(evidence) <= 8192, 'oversized failure report')
     return evidence
 
-def check_indices(reports, step):
+def check_indices(reports, step, certificates):
     require(step is not None, 'missing index context')
     stage, command = step['stage'], step['command']
     old, new = step['before']['modules'], step['after']['modules']
     # A removal retry can have no modules left after the first depmod failed.
     kernels = KERNELS[:1] if stage in ('install-nonrunning-kernel', 'reinstall-one-kernel', 'one-kernel-purge') else KERNELS
-    expected = []
-    if stage in ('passive-version-upgrade', 'upgrade-A-to-B', 'upgrade-packaging-revision',
-                 'replace-same-version-build', 'interrupted-upgrade'):
-        expected.append('upgrade')
+    expected = ['upgrade'] if stage in REPLACEMENTS else []
     if not step['exitStatus']:
         if command in (REMOVE, PURGE) and (old or stage == 'retry-remove'):
             expected.append('remove')
@@ -245,8 +261,13 @@ def check_indices(reports, step):
                 'wrong signed modules')
         cert = signatures[0].get('certificateSha256')
         require(isinstance(cert, str) and HASH.fullmatch(cert), 'invalid signing certificate')
-        for sig, path in zip(signatures, sorted(m['path'] for m in new)):
-            require(isinstance(sig, dict) and len(sig) == 5 and sig.get('module') == path
+        if certificates is not None:
+            certificates.add(cert)
+            require(len(certificates) == 1, 'signing certificate changed')
+        for sig, module in zip(signatures, sorted(new, key=lambda m: m['path'])):
+            require(module['signatureAlgorithm'] == 'PKCS#7' and module['signatureKey'].strip()
+                    and module['signatureHash'].strip(), 'missing signed module metadata')
+            require(isinstance(sig, dict) and len(sig) == 5 and sig.get('module') == module['path']
                     and sig.get('certificateSha256') == cert and sig.get('signatureVerified') is True
                     and sig.get('certificateValidityVerified') is True and sig.get('kernelTrustVerified') is False,
                     'invalid signature verification')
@@ -298,6 +319,7 @@ def attribute(value):
         return state
 
     previous = start('purged')
+    certificates = set() if scenario == 'compression-signing' else None
 
     def take(stage, command=INSTALL, *ids, state='unchanged', code=0, diagnostic=''):
         nonlocal pos, previous
@@ -307,7 +329,7 @@ def attribute(value):
         for i in ids:
             indices.setdefault(str(i), []).append(pos)
         previous, pos = after, pos+1
-        diagnostic_tail(stage, step['diagnosticTail'], step)
+        diagnostic_tail(stage, step['diagnosticTail'], step, certificates=certificates)
         if command is None:
             return check_admission(step, before)
         require(step['command'] == command, 'wrong command '+stage)
