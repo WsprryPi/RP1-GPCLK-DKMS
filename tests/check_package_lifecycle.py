@@ -1046,10 +1046,15 @@ class CoverageTests(unittest.TestCase):
             step('kernel-readdition', auto, one, full),
             step('purge', purge, full, gone)]
         held = dict(full, packageManager='iF  '+DEBIAN, modules=[], dkms=f'{package}/{VERSION}: added')
-        self.check_history('package-lock', [step('initial-install', install, gone, full),
-            step('refuse-concurrent-same-version', install, held, held, 2, 'dpkg: error: dpkg frontend lock was locked by another process'),
-            multi[-1]], [lambda s, msg=msg: s[1].update(diagnosticTail=msg) for msg in (
-                'clock failed', 'dpkg: error: cannot access archive /tmp/lock: No such file or directory')])
+        lock = 'dpkg: error: dpkg frontend lock was locked by '
+        contention = [step('initial-install', install, gone, full),
+            step('refuse-concurrent-same-version', install, held, held, 2, lock+'another process'), multi[-1]]
+        assess_history('package-lock', contention)
+        contention[1]['diagnosticTail'] = lock+'/usr/bin/dpkg process with pid 2449'
+        self.check_history('package-lock', contention, [
+            lambda s, msg=msg: s[1].update(diagnosticTail=msg) for msg in (
+                'clock failed', 'dpkg: error: cannot access archive /tmp/lock: No such file or directory',
+                lock+'/tmp/dpkg process with pid 2449', lock+'/usr/bin/dpkg process with pid 0')])
 
         unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
         permit = json.dumps(dict(coverage.PREFLIGHT, status='permitted', transition='install', routeSelected=False))
@@ -1095,7 +1100,16 @@ class CoverageTests(unittest.TestCase):
         repairs = [step('initial-install', install, gone, full),
                    step('repair-missing-package_preflight.py', install, full, full),
                    step('repair-missing-dkms.conf', install, missing, full), multi[-1]]
+        assess_history('missing-payload', repairs)
+        helper = ("/usr/bin/python3: can't open file '/usr/libexec/rp1-gpclk-dkms/package_preflight.py': "
+                  "[Errno 2] No such file or directory")
+        damaged = '\n\n'.join(line+helper for line in full['dkms'].splitlines())
+        repairs[1]['before'] = dict(full, dkms=damaged)
         self.check_history('missing-payload', repairs, [
+            lambda s: s[1]['before'].update(dkms=damaged.replace(helper, '', 1)),
+            lambda s: s[1]['before'].update(dkms=damaged.replace('package_preflight', 'other')),
+            lambda s: s[1]['before'].update(dkms=missing['dkms']),
+            lambda s: s[1]['before'].update(dkms=damaged.replace('installed', 'built')),
             lambda s: s[2]['before'].update(dkms=missing['dkms'].replace('installed', 'built')),
             lambda s: s[2]['before'].update(dkms=missing['dkms'].replace('dkms.conf', 'other'))])
 

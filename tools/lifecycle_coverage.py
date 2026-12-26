@@ -192,7 +192,7 @@ def diagnostic_tail(stage, output, step=None, validate=None, certificates=None):
     if stage == 'refuse-concurrent-same-version':
         errors = [line for line in output.splitlines() if line.startswith('dpkg: error:')]
         require(not reports and len(errors) == 1 and re.fullmatch(r'dpkg: error: dpkg frontend lock was locked by '
-                r'(another process|(?:another|dpkg) process with pid [1-9][0-9]*)', errors[0]), 'missing frontend contention')
+                r'(another process|(?:another|(?:/usr/bin/)?dpkg) process with pid [1-9][0-9]*)', errors[0]), 'missing frontend contention')
         return errors[0]
     if stage not in ('refuse-native-gzip-without-zlib', 'refuse-corrupt-signature',
                      'interrupted-inventory', 'refuse-native-signing-warning',
@@ -441,17 +441,18 @@ def attribute(value):
         take('purge-after-payload-check', PURGE, state='purged')
     elif scenario == 'missing-payload':
         take('initial-install', state='installed')
-        take('repair-missing-package_preflight.py', INSTALL, 60)
-        # Native status can append the missing configuration diagnostic per kernel.
-        error = ('\nError! Could not locate dkms.conf file.\nFile: '
-                 f'/var/lib/dkms/{PACKAGE}/{VERSION}/source/dkms.conf does not exist.')
-        status = peek()['before'].get('dkms')
-        if isinstance(status, str) and error in status:
-            records = status.split('\n\n')
-            require(sorted(records) == [line+error for line in previous['dkms'].splitlines()],
-                    'wrong damaged registrations')
-            previous['dkms'] = '\n'.join(sorted(status.splitlines()))
-        take('repair-missing-dkms.conf', INSTALL, 60)
+        # DKMS can append the missing file diagnostic to each kernel registration.
+        for name, error in (
+            ('package_preflight.py', "/usr/bin/python3: can't open file '/usr/libexec/rp1-gpclk-dkms/"
+                                     "package_preflight.py': [Errno 2] No such file or directory"),
+            ('dkms.conf', '\nError! Could not locate dkms.conf file.\nFile: '
+                          f'/var/lib/dkms/{PACKAGE}/{VERSION}/source/dkms.conf does not exist.')):
+            status = peek()['before'].get('dkms')
+            if isinstance(status, str) and error in status:
+                require(sorted(status.split('\n\n')) == [line+error for line in previous['dkms'].splitlines()],
+                        'wrong damaged registrations')
+                previous = ordered(dict(previous, dkms=status))
+            take('repair-missing-'+name, INSTALL, 60)
     elif scenario == 'missing-headers':
         take('refuse-missing-headers', INSTALL, 15)
         take('install-after-header-repair', state='installed')
