@@ -29,7 +29,7 @@ sys.path.insert(0, '/source/tools')
 from lifecycle_results import (context, decode, envelope, input_identity,
                                source_identity)
 from lifecycle_process import owned_process, run_owned
-from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, KERNELS, check_admission, state_is
+from lifecycle_coverage import ARCHIVE, GUARD, INCOMING, KERNELS, check_admission, cleanup_state, state_is
 from lifecycle_metadata import metadata, module_stamp
 from package_preflight import module_elf
 from release_contract import inventory, package_members
@@ -158,8 +158,10 @@ def installed(state, version=VERSION, debian=DEBIAN):
     return state
 
 
-def absent(state, debian=DEBIAN):
-    require(state_is('absent' if debian else 'purged', {}, state, debian=debian), 'provider residue after removal')
+def cleanup(stage='purge', action='--purge', debian=DEBIAN):
+    expected = cleanup_state(action)
+    state = run(stage, ['dpkg', action, PACKAGE])
+    require(state_is(expected, {}, state, debian=debian), 'provider residue after '+stage)
     base = Path('/var/lib/dkms', PACKAGE)
     require(not base.exists() or not any(base.iterdir()), 'stale DKMS objects after removal')
     manifest = json.loads(Path('/candidate/rp1-gpclk-dkms-installation-manifest-v1.json').read_text())
@@ -255,10 +257,10 @@ def clean_cycle():
     missing = Path('/lib/modules', KERNELS[0], 'updates/dkms/rp1_gpclk_dkms.ko')
     missing.unlink()
     installed(run('missing-module-reinstall', ['dpkg', '-i', DEB]))
-    absent(run('remove', ['dpkg', '--remove', PACKAGE]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup('remove', '--remove')
+    cleanup()
     installed(run('reinstall-after-removal', ['dpkg', '-i', DEB]))
-    absent(run('final-purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup('final-purge')
 
 
 def packaged_runtime_baseline():
@@ -278,7 +280,7 @@ def packaged_runtime_baseline():
         observe('refuse-foreign-passive-baseline', package_preflight.check, 1)
         require(foreign.read_bytes() == b'preserve', 'foreign member was removed')
     finally: foreign.unlink()
-    absent(run('purge-after-payload-check', ['dpkg', '--purge', PACKAGE]))
+    cleanup('purge-after-payload-check')
 
 
 def dependency_recovery():
@@ -290,7 +292,7 @@ def dependency_recovery():
             'dependency failure was not before DKMS effects')
     run('restore-exact-dependency', ['dpkg', '-i', packages[0]])
     installed(run('retry-after-dependency-repair', ['dpkg', '--configure', PACKAGE]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def missing_payload():
@@ -299,7 +301,7 @@ def missing_payload():
                  f'/usr/src/rp1-gpclk-dkms-{VERSION}/dkms.conf'):
         Path(name).unlink()
         installed(run('repair-missing-'+Path(name).name, ['dpkg', '-i', DEB]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def package_lock():
@@ -327,7 +329,7 @@ def package_lock():
     finally:
         hold.unlink(missing_ok=True)
     installed(snapshot())
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def python_boundary_fault(stage):
@@ -367,7 +369,7 @@ exec @REAL@ "$@"
                 and not state['modules'] and not state['dkms'], 'boundary fault had unexpected effects')
     retry = 'retry-configure' if stage == 'configure' else 'retry-'+stage
     installed(run(retry, ['dpkg', '--configure', PACKAGE] if stage != 'preinstall' else ['dpkg', '-i', DEB]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def fault(stage):
@@ -400,10 +402,10 @@ def fault(stage):
                   'remove-depmod': 'failed-remove-index'}.get(stage, 'failed-'+stage)
     require(state_is(state_name, {}, STEPS[-1]['after']), 'failure state differs from the lifecycle matrix: '+stage)
     if removing:
-        absent(run('retry-remove', command))
+        cleanup('retry-remove', command[1])
     else:
         installed(run('retry-configure', command))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def unpack_fault():
@@ -429,7 +431,7 @@ os.execv('@REAL@', ['@REAL@', *sys.argv[1:]])
     require('injected overlay payload' in STEPS[-1]['diagnosticTail'], 'unpack fault was not reached')
     marker.unlink()
     installed(run('retry-exact-unpack-configure', ['dpkg', '-i', DEB]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def foreign_state():
@@ -482,7 +484,7 @@ def foreign_state():
     run('refuse-drifted-reinstall', ['dpkg', '-i', DEB], 1)
     require(path.read_bytes() == saved+b'\n# administrator change\n', 'drift overwritten')
     path.write_bytes(saved)  # Explicit fixture restoration, never an operator repair.
-    absent(run('purge-restored-fixture', ['dpkg', '--purge', PACKAGE]))
+    cleanup('purge-restored-fixture')
 
 
 def multi_kernel():
@@ -490,7 +492,7 @@ def multi_kernel():
     shutil.move(str(second), '/tmp/held-kernel')
     state = run('install-nonrunning-kernel', ['dpkg', '-i', DEB])
     require(state_is('one-kernel', {}, state), 'one-kernel module set differs')
-    absent(run('one-kernel-purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup('one-kernel-purge')
     state = run('reinstall-one-kernel', ['dpkg', '-i', DEB])
     require(state_is('one-kernel', {}, state), 'one-kernel reinstall set differs')
     shutil.move('/tmp/held-kernel', str(second))
@@ -499,13 +501,13 @@ def multi_kernel():
     state = run('kernel-removal', ['dkms', 'remove', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[1]])
     require(state_is('one-kernel', {}, state), 'kernel removal damaged retained kernel')
     installed(run('kernel-readdition', ['dkms', 'autoinstall', '-k', KERNELS[1]]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def unpack_recovery():
     run('interrupted-before-configure', ['dpkg', '--unpack', DEB])
     installed(run('recover-configure', ['dpkg', '--configure', PACKAGE]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def header_profiles():
@@ -539,7 +541,7 @@ def missing_headers():
     require(not state['dkms'] and not state['modules'], 'effects before missing-header refusal')
     path.symlink_to(saved)
     installed(run('install-after-header-repair', ['dpkg', '-i', DEB]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def compression_signing():
@@ -617,7 +619,7 @@ def compression_signing():
             installed_path.write_bytes(original)
             cached_path.write_bytes(original)
         installed(run('exact-dkms-noop-'+suffix, ['dkms', 'install', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[0]]))
-        absent(run('remove-'+suffix, ['dpkg', '--purge', PACKAGE]))
+        cleanup('remove-'+suffix)
         require(sha(key) == key_digest and sha(cert) == cert_digest, 'administrator signing material changed')
 
 
@@ -637,7 +639,7 @@ def signature_failure():
     require('"stage": "signature"' in STEPS[-1]['diagnosticTail'], 'native signing failure was concealed')
     cert.write_bytes(good_certificate)
     installed(run('retry-after-signing-repair', ['dpkg', '--configure', PACKAGE]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def predecessor(digest):
@@ -663,7 +665,7 @@ def predecessor(digest):
     installed(run('passive-version-upgrade', ['dpkg', '-i', ARCHIVE]))
     require(raw(['dpkg-deb', '-e', str(OLD), '/tmp/old-control']).returncode == 0, 'version control extraction failed')
     run('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], 1)
-    absent(run('rollback-remove-successor', ['dpkg', '--purge', PACKAGE]))
+    cleanup('rollback-remove-successor')
     Path('/tmp/lifecycle-fault').write_text('build')
     state = run('failed-rollback', ['dpkg', '-i', OLD], 1)
     require(state_is('version-fixture-partial', {}, state), 'unexpected rollback failure state')
@@ -671,10 +673,10 @@ def predecessor(digest):
     require(state_is('version-fixture', {}, state), 'synthetic version rollback retry did not converge')
     Path('/tmp/lifecycle-fault').write_text('remove')
     state = run('failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 1)
-    require(state_is('version-fixture-remove-failed', {}, state), 'failed removal changed predecessor')
-    absent(run('final-predecessor-cleanup', ['dpkg', '--purge', PACKAGE]))
+    require(state_is('version-fixture-remove-failed', STEPS[-1]['before'], state), 'failed removal changed predecessor')
+    cleanup('final-predecessor-cleanup')
     installed(run('successor-clean-install', ['dpkg', '-i', DEB]))
-    absent(run('purge', ['dpkg', '--purge', PACKAGE]))
+    cleanup()
 
 
 def main(digest):

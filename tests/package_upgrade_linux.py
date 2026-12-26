@@ -109,10 +109,8 @@ def main():
         run('refuse-downgrade','python3','-I',str(sources[VERSION]/'scripts/package_preflight.py'),
             'unpack','--package',str(packages[VERSION]),expected=1)
         lifecycle.installed(lifecycle.snapshot(), successor, revised_deb)
-        run('remove-B','dpkg','--remove',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot(), revised_deb)
-        run('purge-B','dpkg','--purge',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot(), None)
+        lifecycle.cleanup('remove-B', '--remove', revised_deb)
+        lifecycle.cleanup('purge-B')
         preflight(VERSION)
         lifecycle.installed(run('reinstall-A','dpkg','-i',str(packages[VERSION])))
         preflight(successor)
@@ -120,10 +118,8 @@ def main():
         run('interrupted-upgrade','dpkg','-i',str(package),expected=1)
         Path('/tmp/lifecycle-fault').unlink(missing_ok=True)
         lifecycle.installed(run('retry-upgrade-configure','dpkg','--configure',PACKAGE), successor, successor_deb)
-        run('final-remove','dpkg','--remove',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot(), successor_deb)
-        run('final-purge','dpkg','--purge',PACKAGE)
-        lifecycle.absent(lifecycle.snapshot(), None)
+        lifecycle.cleanup('final-remove', '--remove', successor_deb)
+        lifecycle.cleanup('final-purge')
         result={'status':'PASS','versions':list(versions),'steps':lifecycle.STEPS,
                 'hardwareQualification':False,'rfQualification':False}
         (output/'upgrade-result.json').write_text(json.dumps(result,indent=2)+'\n')

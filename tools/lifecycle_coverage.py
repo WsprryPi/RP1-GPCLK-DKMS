@@ -32,8 +32,8 @@ ROWS = '''
 19 predecessor refuse-direct-downgrade-before-dpkg
 20 multi-kernel one-kernel-purge
 21 multi-kernel purge
-22 compression-signing remove-.ko remove-.ko.xz remove-.ko.zst
-23 compression-signing remove-.ko remove-.ko.xz remove-.ko.zst
+22 compression-signing remove-.ko remove-.ko.gz remove-.ko.xz remove-.ko.zst
+23 compression-signing remove-.ko remove-.ko.gz remove-.ko.xz remove-.ko.zst
 24 clean-cycle remove purge
 25 clean-cycle remove
 26 clean-cycle purge
@@ -122,6 +122,10 @@ def installed_build(state, version, kernels=KERNELS):
     return True
 
 
+def cleanup_state(action):
+    return {'--remove': 'absent', '--purge': 'purged'}[action]
+
+
 def state_is(name, before, after, version=VERSION, debian=DEBIAN):
     modules, dkms = after.get('modules'), after.get('dkms')
     require(isinstance(modules, list) and isinstance(dkms, str), 'incomplete state observation')
@@ -153,7 +157,11 @@ def state_is(name, before, after, version=VERSION, debian=DEBIAN):
         return status == 'ii  '+debian and installed_build(after, version, kernels)
     if status != expand(json.loads(MATRIX.read_text()))['states'][name]['packageManager']:
         return False
-    if name in ('failed-index', 'failed-inventory', 'failed-remove', 'failed-purge', 'version-fixture-remove-failed'):
+    if name == 'version-fixture-remove-failed':
+        # The injected remove fault fires before DKMS can change either module.
+        return (state_is('version-fixture', {}, before) and modules == before['modules']
+                and sorted(dkms.splitlines()) == sorted(before['dkms'].splitlines()))
+    if name in ('failed-index', 'failed-inventory', 'failed-remove', 'failed-purge'):
         return installed_build(after, version)
     if name in ('failed-build', 'version-fixture-partial'):
         return not modules and dkms == f'{PACKAGE}/{version}: added'
@@ -187,34 +195,44 @@ def starting_context(case_id, step):
     if number in (20, 28, 29):
         return state_is('one-kernel', {}, before)
     if number in (22, 23):
-        suffix = step['stage'].removeprefix('remove-')
-        return state_is('installed', {}, before) and all(
-            m.get('path', '').endswith(suffix) and m.get('signer') for m in before['modules'])
+        return signed_state(before, step['stage'].removeprefix('remove-'))
     return True
+
+
+def signed_state(state, suffix):
+    return state_is('installed', {}, state) and all(
+        m['path'].endswith(suffix) and m.get('signer') for m in state['modules'])
+
 
 def command_is(case_id, step):
     number = int(case_id)
+    command = step['command']
+    if number == 17:
+        return command == ['dpkg', '-i', str(ARCHIVE)]
     if number == 19:
-        prefix = ['sh', '/tmp/old-control/preinst', 'upgrade', f'{DEBIAN}']
-    elif number in (68, 69):
-        prefix = ['in-process', 'package_preflight.check']
-    elif number == 3:
-        prefix = ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall']
-    elif number in (28, 29, 30, 31):
-        prefix = ['dkms', 'remove' if number == 31 else 'autoinstall']
-    elif number == 61:
-        prefix = ['dpkg', '--remove' if 'removal' in step['stage'] else '-i']
-    elif number == 24:
-        prefix = ['dpkg', '--remove' if step['stage'] == 'remove' else '--purge']
-    elif number in (20, 21, 22, 23, 26, 54, 55, 66):
-        prefix = ['dpkg', '--purge']
-    elif number in (25, 52, 53, 64, 65):
-        prefix = ['dpkg', '--remove']
-    elif number in (33, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 57, 58, 63):
-        prefix = ['dpkg', '--configure']
-    else:
-        prefix = ['dpkg', '-i']
-    return step['command'][:len(prefix)] == prefix
+        return command == ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN]
+    if number == 56:
+        return command == predecessor_install()
+    if number in (68, 69):
+        return command == ['in-process', 'package_preflight.check']
+    if number == 3:
+        return command == ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall', '-y', 'install', '/candidate/'+DEB]
+    if number in (28, 29, 30):
+        return command == ['dkms', 'autoinstall', '-k', KERNELS[1]]
+    if number == 31:
+        return command == ['dkms', 'remove', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[1]]
+    if number in (20, 21, 22, 23, 26, 54, 55, 66) or (number == 24 and step['stage'] == 'purge'):
+        return command == ['dpkg', '--purge', PACKAGE]
+    if number in (24, 25, 52, 53, 64, 65) or (number == 61 and 'removal' in step['stage']):
+        return command == ['dpkg', '--remove', PACKAGE]
+    if number in (33, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 57, 58, 63):
+        return command == ['dpkg', '--configure', PACKAGE]
+    return command == ['dpkg', '-i', '/candidate/'+DEB]
+
+
+def predecessor_install():
+    return ['dpkg', '-i', '/predecessor/'+PACKAGE+'_'+fixture_identity()['debianVersion']+'_all.deb']
+
 
 INCOMING = Path('/tmp/incoming')
 ARCHIVE = INCOMING/DEB
@@ -253,40 +271,57 @@ def attribute(value):
                  'final-predecessor-cleanup', *RULES['18'][1], 'purge']
         require([s['stage'] for s in steps] == order and all(
             a['after'] == b['before'] for a, b in zip(steps, steps[1:])), 'broken predecessor sequence')
-        original = ['dpkg', '-i', '/predecessor/'+PACKAGE+'_'+fixture_identity()['debianVersion']+'_all.deb']
-        require(steps[0]['command'] == original and steps[0]['exitStatus'] == 0
+        require(steps[0]['command'] == predecessor_install() and steps[0]['exitStatus'] == 0
                 and state_is('purged', {}, steps[0]['before']), 'unexpected predecessor installation')
         for step in steps:
             if step['stage'] in ('rollback-remove-successor', 'final-predecessor-cleanup', 'purge'):
                 require(step['command'] == ['dpkg', '--purge', PACKAGE] and step['exitStatus'] == 0
                         and state_is('purged', {}, step['after']), 'incomplete predecessor cleanup')
-            elif step['stage'] == 'failed-rollback':
-                require(step['command'] == original, 'wrong rollback archive')
-            elif step['stage'] == 'retry-exact-rollback-configure':
-                require(step['command'] == ['dpkg', '--configure', PACKAGE], 'wrong rollback configuration')
-            elif step['stage'] == 'successor-clean-install':
-                require(step['command'] == ['dpkg', '-i', '/candidate/'+DEB], 'wrong successor archive')
+    if scenario == 'compression-signing':
+        # Each supported installation needs its own purge. Without zlib the
+        # preinstall guard refuses gzip before any module is installed.
+        refused = 'refuse-native-gzip-without-zlib'
+        events = [step for step in steps if step['stage'] == refused
+                  or step['stage'].startswith(('signed-install-', 'remove-'))]
+        gzip_refused = False
+        for purge in RULES['22'][1]:
+            suffix = purge.removeprefix('remove-')
+            require(events, 'missing compression observation')
+            step = events.pop(0)
+            require(step['command'] == ['dpkg', '-i', '/candidate/'+DEB], 'wrong compression package')
+            if suffix == '.ko.gz' and step['stage'] == refused:
+                require(step['exitStatus'] == 1 and state_is('preinstall-refused', {}, step['after']),
+                        'invalid gzip refusal')
+                gzip_refused = True
+                continue
+            require(step['stage'] == 'signed-install-'+suffix and step['exitStatus'] == 0
+                    and signed_state(step['after'], suffix), 'invalid signed installation')
+            require(events and events.pop(0)['stage'] == purge, 'missing signed purge')
+        require(not events, 'unexpected compression observation')
     attributed = []
     for case_id, (owner, stages) in RULES.items():
         if owner != scenario:
             continue
         case = cases[case_id]
+        if owner == 'compression-signing' and gzip_refused:
+            stages = [stage for stage in stages if stage != 'remove-.ko.gz']
         indices = []
         for stage in stages:
             matched = [(i, step) for i, step in enumerate(steps) if step['stage'] == stage]
             count = 2 if case_id == '61' else 1
             require(len(matched) == count, 'missing/duplicate obligation stage: '+case_id+' '+stage)
             for index, step in matched:
-                if case_id == '17':
-                    if stage != 'passive-version-upgrade':
-                        check_admission(step, steps[0]['after'])
-                        indices.append(index)
-                        continue
-                    require(step['command'] == ['dpkg', '-i', str(ARCHIVE)], 'wrong admitted archive')
+                if case_id == '17' and stage != 'passive-version-upgrade':
+                    check_admission(step, steps[0]['after'])
+                    indices.append(index)
+                    continue
                 require(starting_context(case_id, step), 'obligation starting context differs: '+case_id)
                 require(command_is(case_id, step), 'obligation command differs: '+case_id)
                 require(step['exitStatus'] == case['exitStatus'], 'obligation exit differs: '+case_id)
-                require(state_is(case['expectedState'], step['before'], step['after']),
+                expected = case['expectedState']
+                if expected == 'absent':
+                    expected = cleanup_state(step['command'][1])
+                require(state_is(expected, step['before'], step['after']),
                         'obligation state differs: '+case_id+' '+stage)
                 indices.append(index)
         attributed.append({'caseId': case_id, 'stepIndices': indices,
@@ -306,5 +341,6 @@ def attribute(value):
              'compression-signing': 'remove-.ko.zst'}
     if scenario not in ('header-profiles', 'predecessor'):
         require(steps[-1]['stage'] == final.get(scenario, 'purge') and steps[-1]['exitStatus'] == 0
+                and steps[-1]['command'] == ['dpkg', '--purge', PACKAGE]
                 and state_is('purged', steps[-1]['before'], steps[-1]['after']), 'final cleanup stage missing')
     return attributed

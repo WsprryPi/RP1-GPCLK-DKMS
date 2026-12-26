@@ -301,7 +301,14 @@ registration added without installed modules.
 
 The predecessor scenario requires continuous observations through downgrade
 refusal, successor purge, rollback, retry, predecessor purge and fresh install.
-Removal can leave a Debian configuration record. Purge must clear that record.
+Removal can leave a matching Debian configuration record. Every successful
+purge must clear that record immediately, including intermediate and retry
+operations. The controlled predecessor removal fault occurs before DKMS
+mutation. Its registration and installed module observations must remain
+unchanged across the failed purge. A successful rebuild can change hashes.
+Each signed compression variant requires a matching installation and purge.
+For gzip, a preinstall refusal with no provider residue is the only alternative
+when libkmod lacks zlib support.
 A failed package query cannot establish absence unless it reports the named
 package missing.
 

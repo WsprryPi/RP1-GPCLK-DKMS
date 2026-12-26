@@ -748,6 +748,15 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual([r['caseId'] for r in rows], ['17', '18', '19', '56', '57', '58', '66', '67'])
             return rows[0]['stepIndices']
         self.assertEqual(assess(steps), [1, 2, 3, 4])
+        for i, allowed in ((9, False), (11, True)):
+            sequence = json.loads(json.dumps(steps))
+            for snapshot in (sequence[i]['after'], sequence[i+1]['before']):
+                snapshot['modules'][0]['installedFileSha256'] = 'b'*64
+            if allowed:
+                assess(sequence)
+            else:
+                with self.assertRaises(ValueError):
+                    assess(sequence)
         for index, other in ((0, new), (4, old)):
             state = steps[index]['after']
             first, second = state['dkms'].splitlines()
@@ -794,12 +803,91 @@ class CoverageTests(unittest.TestCase):
                               (4, dict(command=['dpkg', '-i', 'other'])), (4, dict(before=new)),
                               (6, dict(command=['true'])), (7, dict(command=['dpkg', '-i', 'other'])),
                               (8, dict(command=['dpkg', '--configure', 'other'])),
+                              (9, dict(command=['dpkg', '--purge', 'other'])), (9, dict(command=purge+['other'])),
                               (10, dict(exitStatus=1)), (11, dict(command=original)),
                               (12, dict(after=dict(absent, packageManager='iF  '+DEBIAN, packageQueryExit=0)))):
             sequence = copy.deepcopy(steps)
             sequence[index].update(change)
             with self.assertRaises(ValueError):
                 assess(sequence)
+
+    def test_cleanup_attribution(self):
+        gone = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=1,
+                    packageManager='dpkg-query: no packages found matching rp1-gpclk-dkms')
+        removed = dict(gone, packageManager='rc  '+DEBIAN, packageQueryExit=0)
+        full = installed_snapshot()
+        one = installed_snapshot(kernels=coverage.KERNELS[:1])
+        package = coverage.PACKAGE
+        install = ['dpkg', '-i', '/candidate/'+coverage.DEB]
+        purge = ['dpkg', '--purge', package]
+        auto = ['dkms', 'autoinstall', '-k', coverage.KERNELS[1]]
+        def step(stage, command, before, after):
+            return dict(stage=stage, command=command, before=before, after=after, exitStatus=0)
+        clean = [
+            step('clean-install', install, gone, full),
+            step('repeat-install', install, full, full),
+            step('apt-reinstall', ['apt-get', '-o', 'Acquire::Retries=0', '--reinstall', '-y', 'install', install[-1]], full, full),
+            step('missing-module-reinstall', install, dict(full, modules=full['modules'][1:]), full),
+            step('remove', ['dpkg', '--remove', package], full, removed),
+            step('purge', purge, removed, gone),
+            step('reinstall-after-removal', install, gone, full),
+            step('final-purge', purge, full, gone)]
+        multi = [
+            step('install-nonrunning-kernel', install, gone, one),
+            step('one-kernel-purge', purge, one, gone),
+            step('reinstall-one-kernel', install, gone, one),
+            step('new-kernel-autoinstall', auto, one, full),
+            step('exact-autoinstall-noop', auto, full, full),
+            step('kernel-removal', ['dkms', 'remove', '-m', package, '-v', VERSION, '-k', coverage.KERNELS[1]], full, one),
+            step('kernel-readdition', auto, one, full),
+            step('purge', purge, full, gone)]
+        for scenario, steps, index in (('clean-cycle', clean, 5), ('multi-kernel', multi, 1)):
+            value = dict(scenario=scenario, steps=steps)
+            rows = coverage.attribute(value)
+            for i in {i for row in rows for i in row['stepIndices']} | {len(steps)-1}:
+                changed = json.loads(json.dumps(value))
+                changed['steps'][i]['command'][-1] = 'foreign'
+                with self.subTest(scenario=scenario, stage=steps[i]['stage']), self.assertRaises(ValueError):
+                    coverage.attribute(changed)
+            for change in (dict(after=removed), dict(command=['dpkg', '--purge', 'other'])):
+                changed = json.loads(json.dumps(value))
+                changed['steps'][index].update(change)
+                changed['steps'][index+1]['before'] = changed['steps'][index]['after']
+                with self.subTest(scenario=scenario, change=change), self.assertRaises(ValueError):
+                    coverage.attribute(changed)
+
+    def test_signed_purges(self):
+        gone = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=0, packageManager='pn')
+        steps = []
+        for suffix in ('', '.gz', '.xz', '.zst'):
+            signed = installed_snapshot()
+            for module in signed['modules']:
+                module['path'] += suffix
+                module['signer'] = 'fixture'
+            steps.append(dict(stage='signed-install-.ko'+suffix, command=['dpkg', '-i', '/candidate/'+coverage.DEB],
+                              before=gone, after=signed, exitStatus=0))
+            steps.append(dict(stage='remove-.ko'+suffix, command=['dpkg', '--purge', coverage.PACKAGE],
+                              before=signed, after=gone, exitStatus=0))
+        refusal = dict(steps[2], stage='refuse-native-gzip-without-zlib', exitStatus=1, after=gone)
+        for middle in ([], steps[3:4], steps[2:3], [refusal]+steps[2:4],
+                       [dict(refusal, exitStatus=0)], [dict(refusal, after=steps[2]['after'])]):
+            with self.assertRaises(ValueError):
+                coverage.attribute(dict(scenario='compression-signing', steps=steps[:2]+middle+steps[4:]))
+        for change in (dict(signer=''), dict(path=steps[0]['after']['modules'][0]['path'])):
+            changed = json.loads(json.dumps(steps))
+            changed[2]['after']['modules'][0].update(change)
+            with self.assertRaises(ValueError):
+                coverage.attribute(dict(scenario='compression-signing', steps=changed))
+        for selected in (steps, steps[:2]+[refusal]+steps[4:]):
+            value = dict(scenario='compression-signing', steps=selected)
+            purges = [i for i, step in enumerate(selected) if step['stage'].startswith('remove-')]
+            for row in coverage.attribute(value):
+                self.assertEqual(row['stepIndices'], purges)
+            for i in purges:
+                selected[i]['after'] = dict(gone, packageManager='rc  '+DEBIAN)
+                with self.subTest(stage=selected[i]['stage']), self.assertRaises(ValueError):
+                    coverage.attribute(value)
+                selected[i]['after'] = gone
 
     def test_native_states(self):
         removed = dict(modules=[], dkms='', dkmsExit=0, sourceTrees=[], packageQueryExit=0,
@@ -819,8 +907,8 @@ class CoverageTests(unittest.TestCase):
         fixture = coverage.fixture_identity()
         old = installed_snapshot(fixture['version'], fixture['debianVersion'])
         self.assertTrue(coverage.state_is('version-fixture', {}, old))
-        old['packageManager'] = 'pi  '+fixture['debianVersion']
-        self.assertTrue(coverage.state_is('version-fixture-remove-failed', {}, old))
+        failed = dict(old, packageManager='pi  '+fixture['debianVersion'])
+        self.assertTrue(coverage.state_is('version-fixture-remove-failed', old, failed))
         old.update(packageManager='iF  '+fixture['debianVersion'], modules=[],
                    dkms='rp1-gpclk-dkms/'+fixture['version']+': added')
         self.assertTrue(coverage.state_is('version-fixture-partial', {}, old))
@@ -838,9 +926,9 @@ class CoverageTests(unittest.TestCase):
                   'bootSha256': 'a'*64, 'endpointsAbsent': True, 'modulesUnloaded': True}
         installed = dict(absent, **installed_snapshot())
         steps = [
-            {'stage': 'interrupted-preinstall', 'command': ['dpkg', '-i', 'candidate'],
+            {'stage': 'interrupted-preinstall', 'command': ['dpkg', '-i', '/candidate/'+coverage.DEB],
              'exitStatus': 1, 'before': absent, 'after': absent},
-            {'stage': 'retry-preinstall', 'command': ['dpkg', '-i', 'candidate'],
+            {'stage': 'retry-preinstall', 'command': ['dpkg', '-i', '/candidate/'+coverage.DEB],
              'exitStatus': 0, 'before': absent, 'after': installed},
             {'stage': 'purge', 'command': ['dpkg', '--purge', 'rp1-gpclk-dkms'],
              'exitStatus': 0, 'before': installed, 'after': absent}]
