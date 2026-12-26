@@ -171,16 +171,12 @@ def gzip_supported(step):
             'unavailable or contradictory kmod capabilities')
     return '+ZLIB' in flags
 
-def diagnostic_tail(stage, output, after=None, validate=None):
+def diagnostic_tail(stage, output, step=None, validate=None):
     reports = [decode(line) for line in output.splitlines() if re.match(r'\s*(?:\{|\[\s*[\]{}])', line)]
     require(all(isinstance(r, dict) for r in reports), 'invalid report type')
     if validate:
         for report in reports:
             validate(report)
-    if stage.startswith('retry-'):
-        require(all(r.get('status') == 'complete' and 'stage' not in r and 'exitStatus' not in r
-                    for r in reports if r.get('contract') == 'rp1-gpclk-package-indices-v1'),
-                'failed index report on retry')
     if stage == 'compression-capabilities':
         require(len(output) <= 8192, 'truncated capability query')
     if stage == 'refuse-concurrent-same-version':
@@ -191,6 +187,15 @@ def diagnostic_tail(stage, output, after=None, validate=None):
     if stage not in ('refuse-native-gzip-without-zlib', 'refuse-corrupt-signature',
                      'interrupted-inventory', 'refuse-native-signing-warning',
                      'injected-depmod', 'injected-remove-depmod'):
+        indices = [r for r in reports if r.get('contract') == 'rp1-gpclk-package-indices-v1']
+        if indices:
+            check_indices(indices, step)
+            output = '\n'.join(map(json.dumps, indices))
+            require(len(output) <= 8192, 'oversized index evidence')
+        if stage == 'dependency-configure-refusal':
+            reason = PACKAGE+' depends on zstd; however:'
+            require(reason in map(str.strip, output.splitlines()), 'missing zstd dependency refusal')
+            return reason
         return output[-8192:]
     if stage == 'refuse-native-gzip-without-zlib':
         expected = dict(PREFLIGHT, status='refused', error='native kmod lacks required compression support: +ZLIB')
@@ -199,11 +204,52 @@ def diagnostic_tail(stage, output, after=None, validate=None):
             admission = reports.pop(0)
             require(admission == dict(PREFLIGHT, status='permitted', routeSelected=False, transition='install')
                     and admission['executionAuthorized'] is admission['routeSelected'] is False, 'invalid unpack report')
-        expected = index_failure(stage, reports[0] if reports else None, after)
+        expected = index_failure(stage, reports[0] if reports else None, step and step['after'])
     require(reports == [expected] and reports[0]['executionAuthorized'] is False, 'wrong report '+stage)
     evidence = json.dumps(reports[0])
     require(len(evidence) <= 8192, 'oversized failure report')
     return evidence
+
+def check_indices(reports, step):
+    require(step is not None, 'missing index context')
+    stage, command = step['stage'], step['command']
+    old, new = step['before']['modules'], step['after']['modules']
+    # A removal retry can have no modules left after the first depmod failed.
+    kernels = KERNELS[:1] if stage in ('install-nonrunning-kernel', 'reinstall-one-kernel', 'one-kernel-purge') else KERNELS
+    expected = []
+    if stage in ('passive-version-upgrade', 'upgrade-A-to-B', 'upgrade-packaging-revision',
+                 'replace-same-version-build', 'interrupted-upgrade'):
+        expected.append('upgrade')
+    if not step['exitStatus']:
+        if command in (REMOVE, PURGE) and (old or stage == 'retry-remove'):
+            expected.append('remove')
+        elif new and (command[:2] == ['dpkg', '-i'] or command == CONFIGURE or command[0] == 'apt-get'):
+            expected.append('configure')
+    require([r.get('operation') for r in reports] == expected, 'index operation mismatch')
+    for report in reports:
+        require(report.get('status') == 'complete' and report.get('executionAuthorized') is False
+                and report.keys() == {'contract', 'status', 'executionAuthorized', 'operation', 'results', 'signatures'},
+                'invalid index completion report')
+        results = report['results']
+        require(isinstance(results, list) and len(results) == len(kernels), 'wrong depmod coverage')
+        for result, kernel in zip(results, kernels):
+            require(isinstance(result, dict) and isinstance(result.get('diagnostic'), str)
+                    and type(result.get('exitStatus')) is int
+                    and result == dict(stage='depmod', command=['/usr/sbin/depmod', '-a', kernel],
+                                       exitStatus=0, diagnostic=result['diagnostic']), 'invalid depmod completion')
+        signatures = report['signatures']
+        if signatures == [] and not stage.startswith('signed-install-'):
+            continue
+        require(report['operation'] == 'configure' and isinstance(signatures, list)
+                and len(signatures) == len(new) and signatures and isinstance(signatures[0], dict),
+                'wrong signed modules')
+        cert = signatures[0].get('certificateSha256')
+        require(isinstance(cert, str) and HASH.fullmatch(cert), 'invalid signing certificate')
+        for sig, path in zip(signatures, sorted(m['path'] for m in new)):
+            require(isinstance(sig, dict) and len(sig) == 5 and sig.get('module') == path
+                    and sig.get('certificateSha256') == cert and sig.get('signatureVerified') is True
+                    and sig.get('certificateValidityVerified') is True and sig.get('kernelTrustVerified') is False,
+                    'invalid signature verification')
 
 def index_failure(stage, report, after):
     require(isinstance(report, dict) and type(report.get('exitStatus')) is int, 'missing index failure')
@@ -261,11 +307,10 @@ def attribute(value):
         for i in ids:
             indices.setdefault(str(i), []).append(pos)
         previous, pos = after, pos+1
+        diagnostic_tail(stage, step['diagnosticTail'], step)
         if command is None:
             return check_admission(step, before)
         require(step['command'] == command, 'wrong command '+stage)
-        if step['exitStatus'] or stage.startswith('retry-'):
-            diagnostic_tail(stage, step['diagnosticTail'], after)
         if diagnostic:
             pattern = r'(?<![\w.+-])'+diagnostic+r'(?![\w+-]|\.\w)'
             require(re.search(pattern, step['diagnosticTail']), 'missing diagnostic '+stage)
@@ -361,11 +406,9 @@ def attribute(value):
         take('final-predecessor-cleanup', PURGE, state='purged')
         take('successor-clean-install', INSTALL, 18, 67)
     elif scenario == 'dependency-recovery':
-        take('remove-test-dependency', ['dpkg', '--remove', 'adduser'])
-        take('dependency-configure-refusal', INSTALL, 32, diagnostic='depends on adduser')
-        archive = peek()['command'][-1]
-        require(re.fullmatch(r'/opt/lifecycle-inputs/adduser_[^/]+_all\.deb', archive), 'wrong dependency')
-        take('restore-exact-dependency', ['dpkg', '-i', archive])
+        take('remove-test-dependency', ['dpkg', '--remove', 'zstd'])
+        take('dependency-configure-refusal', INSTALL, 32)
+        take('restore-exact-dependency', ['dpkg', '-i', '/opt/lifecycle-inputs/zstd.deb'])
         take('retry-after-dependency-repair', CONFIGURE, 33)
     elif scenario == 'packaged-runtime-baseline':
         take('clean-install', state='installed')

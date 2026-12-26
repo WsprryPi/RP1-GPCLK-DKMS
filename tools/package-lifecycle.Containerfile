@@ -8,7 +8,7 @@ RUN printf '%s\n' 'Acquire::Retries "2";' 'Acquire::http::Timeout "30";' 'Acquir
     && rm /etc/dpkg/dpkg.cfg.d/docker \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential debhelper dh-dkms dkms adduser device-tree-compiler \
+        build-essential debhelper dh-dkms dkms device-tree-compiler \
         python3 python3-jsonschema git gzip xz-utils bzip2 zstd openssl \
         shellcheck curl ca-certificates \
     && curl -fsSL --connect-timeout 30 --max-time 180 --retry 2 https://raw.githubusercontent.com/raspberrypi/rpi-image-gen/1f5851b24a6ac25b91edfaed5f2b59e770d0ac9e/keydir/raspberrypi-archive-keyring.gpg \
@@ -28,11 +28,9 @@ RUN printf '%s\n' 'Acquire::Retries "2";' 'Acquire::http::Timeout "30";' 'Acquir
     && test "$(dpkg-query -W -f='${Version}' linux-headers-rpi-2712)" = '1:6.18.50-1+rpt1' \
     && test "$(dpkg-query -W -f='${Version}' linux-headers-rpi-v8)" = '1:6.18.50-1+rpt1' \
     && cd / \
-    && rm -rf /opt/lifecycle-headers /var/lib/apt/lists/*
-
-# Retain the official dependency archive for a real remove/repair dependency test.
-RUN apt-get update \
+    && rm -rf /opt/lifecycle-headers \
     && mkdir -p /opt/lifecycle-inputs \
     && cd /opt/lifecycle-inputs \
-    && apt-get download adduser \
+    && apt-get download "zstd=$(dpkg-query -W -f='${Version}' zstd)" \
+    && mv zstd_*_arm64.deb zstd.deb \
     && rm -rf /var/lib/apt/lists/*

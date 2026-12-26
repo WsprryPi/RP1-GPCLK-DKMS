@@ -323,6 +323,16 @@ Interrupted upgrades require only the successor source and added registration,
 the exact half-configured Debian revision, successful queries and no modules.
 Persistent compiler and depmod injections remain active through the failed command.
 
+The dependency recovery fixture removes zstd, a direct dependency that the
+incoming guard does not need on the uncompressed test image. The image stores
+the matching Debian archive as `/opt/lifecycle-inputs/zstd.deb`. Recovery
+requires the package-specific dpkg dependency refusal and an unpacked package
+without DKMS effects before restoration and configuration.
+
+When an operation reports completed index updates, each reported depmod
+command must succeed for the observed kernels. Failed updates cannot establish
+a successful install, retry or removal.
+
 The runner retains the unique failure report before shortening command output.
 The host checks its stage, command when applicable, inner exit and diagnostic.
 A damaged clock requires OpenSSL CMS verification failure. The invalid certificate

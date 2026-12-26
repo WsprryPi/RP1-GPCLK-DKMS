@@ -355,6 +355,13 @@ class Tests(unittest.TestCase):
         self.assertIn('sha256sum -c SHA256SUMS', recipe)
         self.assertIn('apt-get install -y --no-install-recommends ./*.deb', recipe)
 
+    def test_dependency_fixture_is_a_direct_dependency(self):
+        depends = (ROOT/'debian/control').read_text().split('\nDepends:')[1].split('\nDescription:')[0]
+        self.assertIn('zstd', [name.strip() for name in depends.split(',')])
+        recipe = (ROOT/'tools/package-lifecycle.Containerfile').read_text()
+        self.assertIn('apt-get download "zstd=$(dpkg-query', recipe)
+        self.assertIn('mv zstd_*_arm64.deb zstd.deb', recipe)
+
     def test_lifecycle_matrix_resolves_complete_expected_states(self):
         matrix = coverage.matrix()
         self.assertIs(matrix['invariants']['executionAuthorization'], False)
@@ -699,6 +706,15 @@ def failure(stage, code, diagnostic, **details):
                            executionAuthorized=False, stage=stage, exitStatus=code, diagnostic=diagnostic, **details))
 
 
+def completion(operation='configure', modules=(), kernels=coverage.KERNELS):
+    results = [dict(stage='depmod', command=['/usr/sbin/depmod', '-a', k], exitStatus=0, diagnostic='')
+               for k in kernels]
+    signatures = [dict(module=m['path'], certificateSha256='f'*64, signatureVerified=True,
+                       certificateValidityVerified=True, kernelTrustVerified=False) for m in modules]
+    return dict(contract='rp1-gpclk-package-indices-v1', status='complete', executionAuthorized=False,
+                operation=operation, results=results, signatures=signatures)
+
+
 class CoverageTests(unittest.TestCase):
     def check_failure(self, scenario, steps, index, report):
         item = steps[index]
@@ -738,7 +754,7 @@ class CoverageTests(unittest.TestCase):
             rows = self.check_failure(scenario, steps, 0, report)
             self.assertEqual([(r['caseId'], r['stepIndices']) for r in rows], [(str(number), [0]), (str(number+1), [1])])
             steps[1]['diagnosticTail'] = report
-            with self.assertRaisesRegex(ValueError, 'failed index report on retry'):
+            with self.assertRaisesRegex(ValueError, 'index operation mismatch'):
                 assess_history(scenario, steps)
             steps[1]['diagnosticTail'] = ''
             if name == 'signature':
@@ -755,6 +771,28 @@ class CoverageTests(unittest.TestCase):
             steps[1]['after'] = failed
             with self.assertRaisesRegex(ValueError, 'wrong result'):
                 assess_history(scenario, steps)
+
+    def test_index_completions(self):
+        c = coverage
+        full = installed_snapshot()
+        gone = dict(packageManager='pn', packageQueryExit=0, modules=[], sourceTrees=[], dkms='', dkmsExit=0)
+        unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
+        report = completion()
+        results = report['results']
+        steps = [step('interrupted-before-configure', c.UNPACK, gone, unpacked),
+                 step('recover-configure', c.CONFIGURE, unpacked, full, 0, json.dumps(report)),
+                 step('purge', c.PURGE, full, gone, 0, json.dumps(dict(report, operation='remove')))]
+        self.assertEqual(assess_history('unpack-recovery', steps), [])
+        for change in (dict(operation='remove'), dict(operation='upgrade'), dict(executionAuthorized=True),
+                       dict(results=results[:1]), dict(results=results[::-1]), dict(signatures=[{}]),
+                       dict(results=[dict(results[0], exitStatus=64), results[1]])):
+            steps[1]['diagnosticTail'] = json.dumps(dict(report, **change))
+            with self.assertRaisesRegex(ValueError, 'index|depmod|signed modules'):
+                assess_history('unpack-recovery', steps)
+        for text in (failure('inventory', 1, 'unexpected'), '\n'.join([json.dumps(report)]*2)):
+            steps[1]['diagnosticTail'] = text
+            with self.assertRaisesRegex(ValueError, 'index'):
+                assess_history('unpack-recovery', steps)
 
     def test_recovery(self):
         import package_lifecycle_linux as life
@@ -945,7 +983,8 @@ class CoverageTests(unittest.TestCase):
             step('final-purge', purge, full, gone)]
         multi = [
             step('install-nonrunning-kernel', install, gone, one),
-            step('one-kernel-purge', purge, one, gone),
+            step('one-kernel-purge', purge, one, gone, 0,
+                 json.dumps(completion('remove', kernels=coverage.KERNELS[:1]))),
             step('reinstall-one-kernel', install, gone, one),
             step('new-kernel-autoinstall', auto, one, full),
             step('exact-autoinstall-noop', auto, full, full),
@@ -960,11 +999,13 @@ class CoverageTests(unittest.TestCase):
 
         unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
         self.check_history('dependency-recovery', [
-            step('remove-test-dependency', ['dpkg', '--remove', 'adduser'], gone, gone),
-            step('dependency-configure-refusal', install, gone, unpacked, 1, 'depends on adduser; however:'),
-            step('restore-exact-dependency', ['dpkg', '-i', '/opt/lifecycle-inputs/adduser_3_all.deb'], unpacked, unpacked),
+            step('remove-test-dependency', ['dpkg', '--remove', 'zstd'], gone, gone),
+            step('dependency-configure-refusal', install, gone, unpacked, 1, ' '+package+' depends on zstd; however:'),
+            step('restore-exact-dependency', ['dpkg', '-i', '/opt/lifecycle-inputs/zstd.deb'], unpacked, unpacked),
             step('retry-after-dependency-repair', ['dpkg', '--configure', package], unpacked, full), multi[-1]],
-            [lambda s: s[1].update(diagnosticTail='depends on adduser-extra')])
+            [lambda s: s[1].update(diagnosticTail='other depends on zstd; however:'),
+             lambda s: s[1].update(diagnosticTail=package+' depends on zstd-extra; however:'),
+             lambda s: s[2]['command'].__setitem__(-1, '/opt/lifecycle-inputs/other.deb')])
 
         def propagate(i, **fields):
             def mutate(steps):
@@ -1009,14 +1050,16 @@ class CoverageTests(unittest.TestCase):
                  step('injected-remove-depmod', remove, full, failed, 1, failure('depmod', 64,
                       f'injected depmod failure (exit 64): -a {coverage.KERNELS[0]}\n',
                       command=['/usr/sbin/depmod', '-a', coverage.KERNELS[0]])),
-                 step('retry-remove', remove, failed, removed), step('purge', purge, removed, gone)]
+                 step('retry-remove', remove, failed, removed, 0, json.dumps(completion('remove'))),
+                 step('purge', purge, removed, gone)]
         self.check_history('fault-remove-depmod', retry, [lambda s: s[1].update(diagnosticTail='')])
         unpacked = dict(full, modules=[], dkms='', packageManager='iU  '+DEBIAN)
         unpack = [step('interrupted-before-configure', ['dpkg', '--unpack', install[-1]], gone, unpacked),
                   step('recover-configure', ['dpkg', '--configure', package], unpacked, full), multi[-1]]
         for field, value in (('vermagic', full['modules'][1]['vermagic']+'\nextra'), ('signatureKey', 'x\ny'),
                 ('depends', '\nextra'), ('aliases', 'of:N*T*Cwsprrypi,rp1-gpclk-dkms-v1'),
-                ('depends', 'rp1_gpclk_dkms'), ('controllerInterlock', '1'), ('signer', 'a\0b')):
+                ('depends', 'rp1_gpclk_dkms'), ('controllerInterlock', '1'), ('signer', 'a\0b'),
+                ('signer', 'a'*65536), ('signatureKey', 'x\vy'), ('signatureKey', 'x\u2028y')):
             changed = json.loads(json.dumps(unpack))
             for obs in (changed[1]['after'], changed[2]['before']):
                 obs['modules'][1][field] = value
@@ -1061,6 +1104,15 @@ class CoverageTests(unittest.TestCase):
             signed.append(step('exact-dkms-noop-.ko'+ext, ['dkms', 'install', '-m', package, '-v', VERSION,
                                '-k', coverage.KERNELS[0]], build, build))
             signed.append(step('remove-.ko'+ext, purge, build, gone))
+        report = completion(modules=signed[2]['after']['modules'])
+        signed[2]['diagnosticTail'] = json.dumps(report)
+        for change in (dict(signatures=[]), dict(signatures=[dict(report['signatures'][0], certificateSha256='e'*64),
+                                                           *report['signatures'][1:]])):
+            changed = json.loads(json.dumps(signed))
+            changed[2]['diagnosticTail'] = json.dumps(dict(report, **change))
+            with self.assertRaisesRegex(ValueError, 'signed modules|signature verification'):
+                assess_history('compression-signing', changed)
+
         def blank_key(steps):
             for item in steps:
                 for side in ('before', 'after'):

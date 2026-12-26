@@ -129,9 +129,9 @@ def run(stage, command, expected=0):
                 data = stream.read(65537)
             (OUT/f'{number:03d}-dkms-{index}.log').write_bytes(data[:65536])
     after = snapshot()
-    STEPS.append({'stage': stage, 'command': command,
-                  'exitStatus': result.returncode, 'before': before, 'after': after,
-                  'diagnosticTail': diagnostic_tail(stage, output, after, validate_report)})
+    step = dict(stage=stage, command=command, exitStatus=result.returncode, before=before, after=after)
+    step['diagnosticTail'] = diagnostic_tail(stage, output, step, validate_report)
+    STEPS.append(step)
     require(result.returncode == expected, stage+' exit differs: '+str(result.returncode)+'\n'+
             output[-4096:])
     check_preservation(stage, before, after)
@@ -284,13 +284,12 @@ def packaged_runtime_baseline():
 
 
 def dependency_recovery():
-    packages = list(Path('/opt/lifecycle-inputs').glob('adduser_*.deb'))
-    require(len(packages) == 1, 'official dependency repair archive required')
-    run('remove-test-dependency', ['dpkg', '--remove', 'adduser'])
+    archive = Path('/opt/lifecycle-inputs/zstd.deb')
+    require(archive.is_file(), 'official dependency repair archive required')
+    run('remove-test-dependency', ['dpkg', '--remove', 'zstd'])
     state = run('dependency-configure-refusal', ['dpkg', '-i', DEB], 1)
-    require('depends on adduser' in STEPS[-1]['diagnosticTail'] and not state['dkms'] and not state['modules'],
-            'dependency failure was not before DKMS effects')
-    run('restore-exact-dependency', ['dpkg', '-i', packages[0]])
+    require(state_is('dependency-unconfigured', {}, state), 'unexpected dependency failure state')
+    run('restore-exact-dependency', ['dpkg', '-i', archive])
     installed(run('retry-after-dependency-repair', ['dpkg', '--configure', PACKAGE]))
     cleanup()
 

@@ -19,9 +19,16 @@ def module_stamp(path):
 
 
 def projected(fields):
-    return all('\0' not in fields[k] and '\r' not in fields[k]
-               and (k == 'aliases' or '\n' not in fields[k])
-               and fields[k] == fields[k].strip() for k in FIELDS)
+    size = 0
+    for key, name in FIELDS.items():
+        value = fields[key]
+        if not value:
+            continue
+        for part in value.split('\n') if key == 'aliases' else [value]:
+            if not part or part != part.strip() or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', part):
+                return False
+            size += len(name) + len(part.encode()) + 2
+    return size <= 65536
 
 
 def metadata(result):
