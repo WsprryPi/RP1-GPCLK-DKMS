@@ -27,30 +27,23 @@ if __name__ == '__main__':
 sys.path.insert(0, '/source/scripts')
 sys.path.insert(0, '/source/tools')
 from lifecycle_results import (context, decode, envelope, input_identity,
-                               source_identity)
+                               source_identity, require)
 from lifecycle_process import owned_process, run_owned
 from lifecycle_coverage import (ARCHIVE, GUARD, INCOMING, KERNELS, FEATURES, FAULT_CASE,
-                                attribute, catalog, check_admission, check_preservation,
+                                MODULES, fixture_identity,
+                                attribute, canonical, catalog, check_admission, check_preservation,
                                 cleanup_state, diagnostic_tail, gzip_supported, state_is)
 from lifecycle_metadata import metadata, module_stamp
 from package_preflight import module_elf
 from release_contract import inventory, package_members
-import jsonschema
 
-PACKAGE = 'rp1-gpclk-dkms'
-from version_identity import VERSION, DEBIAN, DEB as PACKAGE_FILE, expand
-NAMES = ('rp1_gpclk_dkms', 'rp1_route_controller')
+from version_identity import PACKAGE, VERSION, DEBIAN, DEB as PACKAGE_FILE, expand
 OUT = Path('/results')
 DEB = Path('/candidate') / PACKAGE_FILE
-FIXTURE = json.loads((Path(__file__).resolve().parents[1]/'release/lifecycle-version-fixture-v1.json').read_bytes())
+FIXTURE = fixture_identity()
 OLD = Path('/predecessor') / (PACKAGE + '_' + FIXTURE['debianVersion'] + '_all.deb')
 STEPS = []
 FOREIGN_MODULES = {}
-
-
-def require(condition, message):
-    if not condition:
-        raise AssertionError(message)
 
 
 def raw(command):
@@ -88,7 +81,7 @@ def sha(path):
 def snapshot():
     modules = []
     for path in sorted(Path('/lib/modules').rglob('rp1*.ko*')):
-        if path.name.split('.ko')[0] not in NAMES:
+        if path.name.split('.ko')[0] not in MODULES:
             continue
         stamp_before = module_stamp(path)
         identity_before = sha(path)
@@ -110,35 +103,39 @@ def snapshot():
             'dkms': dkms.stdout.strip(), 'dkmsExit': dkms.returncode, 'modules': modules,
             'sourceTrees': [str(p) for p in sources],
             'endpointsAbsent': all(not Path('/dev', n).exists() for n in ('rp1-gpclk', 'rp1-route-admin')),
-            'modulesUnloaded': all(not Path('/sys/module', n).exists() for n in NAMES),
+            'modulesUnloaded': all(not Path('/sys/module', n).exists() for n in MODULES),
             'bootSha256': sha(Path('/boot/firmware/config.txt'))}
+
+
+def validate_report(value):
+    import jsonschema
+    contract = value.get('contract')
+    if contract in ('rp1-gpclk-package-preflight-v1', 'rp1-gpclk-package-indices-v1'):
+        schema = json.loads(Path('/source/schema', contract+'.schema.json').read_text())
+        jsonschema.Draft202012Validator(schema).validate(value)
 
 
 def run(stage, command, expected=0):
     before = snapshot()
-    result = raw([str(p) for p in command])
-    for line in (result.stdout+result.stderr).splitlines():
-        if line.startswith('{'):
-            value = json.loads(line)
-            contract = value.get('contract')
-            if contract in ('rp1-gpclk-package-preflight-v1', 'rp1-gpclk-package-indices-v1'):
-                schema = json.loads(Path('/source/schema', contract+'.schema.json').read_text())
-                jsonschema.Draft202012Validator(schema).validate(value)
+    canonical(before)
+    command = list(map(str, command))
+    result = raw(command)
+    output = result.stdout+result.stderr
     number = len(STEPS)
-    (OUT/f'{number:03d}-{stage}.log').write_text(result.stdout+result.stderr)
+    (OUT/f'{number:03d}-{stage}.log').write_text(output)
     for index, log in enumerate(sorted(Path('/var/lib/dkms', PACKAGE).rglob('make.log'))[:8]):
         if log.is_file() and not log.is_symlink():
             with log.open('rb') as stream:
                 data = stream.read(65537)
             (OUT/f'{number:03d}-dkms-{index}.log').write_bytes(data[:65536])
     after = snapshot()
-    STEPS.append({'stage': stage, 'command': [str(p) for p in command],
+    STEPS.append({'stage': stage, 'command': command,
                   'exitStatus': result.returncode, 'before': before, 'after': after,
-                  'diagnosticTail': diagnostic_tail(stage, result.stdout+result.stderr)})
+                  'diagnosticTail': diagnostic_tail(stage, output, after, validate_report)})
     require(result.returncode == expected, stage+' exit differs: '+str(result.returncode)+'\n'+
-            (result.stdout+result.stderr)[-4096:])
+            output[-4096:])
     check_preservation(stage, before, after)
-    require(after['endpointsAbsent'] and after['modulesUnloaded'], 'provider activation detected')
+    canonical(after)
     return after
 
 
@@ -184,7 +181,7 @@ def replace_command(name, program):
     path.chmod(0o755)
 
 
-def setup():
+def check_container():
     require(Path('/.dockerenv').is_file() and os.geteuid() == 0, 'restricted disposable Docker container required')
     status = Path('/proc/self/status').read_text()
     capabilities = int(next(line.split()[1] for line in status.splitlines() if line.startswith('CapEff:')), 16)
@@ -194,6 +191,9 @@ def setup():
         require(not any(line.split()[4] == path for line in mounts), 'host/system bind mount refused')
     require(not any(line.split()[1] == '00000000' for line in Path('/proc/net/route').read_text().splitlines()[1:]),
             'container network must have no default route')
+
+
+def setup():
     require(DEB.is_file() and OLD.is_file(), 'exact candidate and predecessor inputs required')
     manifest = json.loads(Path('/candidate/rp1-gpclk-dkms-installation-manifest-v1.json').read_text())
     members, _ = package_members(DEB)
@@ -360,8 +360,7 @@ exec @REAL@ "$@"
     state = run('interrupted-'+stage, command, 1)
     require(not marker.exists(), 'Python boundary injection was not reached')
     if stage == 'inventory':
-        require('"stage": "inventory"' in STEPS[-1]['diagnosticTail'] and len(state['modules']) == 4,
-                'native installed inventory failure was not diagnosed')
+        require(state_is('failed-inventory', {}, state), 'unexpected inventory failure state')
         require(cache_fault.read_bytes() == b'injected inventory fault', 'inventory fault evidence changed')
         cache_fault.unlink()
     else:
@@ -370,6 +369,23 @@ exec @REAL@ "$@"
     retry = 'retry-configure' if stage == 'configure' else 'retry-'+stage
     installed(run(retry, ['dpkg', '--configure', PACKAGE] if stage != 'preinstall' else ['dpkg', '-i', DEB]))
     cleanup()
+
+
+MARKER = Path('/tmp/lifecycle-fault')
+
+
+def inject(point, stage, command, expected, version=VERSION, debian=DEBIAN):
+    with MARKER.open('x') as marker:
+        marker.write(point)
+    state = run(stage, command, 1)
+    require(state_is(expected, STEPS[-1]['before'], state, version, debian), 'wrong failure state: '+stage)
+    if point in ('gcc', 'depmod'):
+        require(MARKER.read_text() == point, 'persistent injection changed')
+        if point == 'gcc':
+            require(any('injected aarch64-linux-gnu-gcc-14 failure (exit 64)' in p.read_text()
+                        for p in OUT.glob('*-dkms-*.log')), 'compiler failure was not captured')
+        MARKER.unlink()
+    require(not os.path.lexists(MARKER), 'injection point was not reached: '+point)
 
 
 def fault(stage):
@@ -385,22 +401,9 @@ def fault(stage):
     else:
         run('unpack', ['dpkg', '--unpack', DEB])
     injected = 'depmod' if stage == 'remove-depmod' else ('remove' if stage == 'purge' else stage)
-    Path('/tmp/lifecycle-fault').write_text(expand(injected))
     command = (['dpkg', '--purge' if stage == 'purge' else '--remove', PACKAGE]
                if removing else ['dpkg', '--configure', PACKAGE])
-    run('injected-'+stage, command, 1)
-    if injected == 'depmod':
-        require('injected depmod failure' in STEPS[-1]['diagnosticTail'], 'depmod failure was not diagnosed')
-        Path('/tmp/lifecycle-fault').unlink()
-    elif injected == 'gcc':
-        require(any('injected aarch64-linux-gnu-gcc-14 failure (exit 64)' in p.read_text()
-                    for p in OUT.glob('*-dkms-*.log')), 'compiler failure was not captured')
-        Path('/tmp/lifecycle-fault').unlink()
-    else:
-        require(not Path('/tmp/lifecycle-fault').exists(), 'injection point was not reached')
-    step = STEPS[-1]
-    expected = catalog()[str(FAULT_CASE[stage])]['expectedState']
-    require(state_is(expected, step['before'], step['after']), 'wrong failure state: '+stage)
+    inject(injected, 'injected-'+stage, command, catalog()[str(FAULT_CASE[stage])]['expectedState'])
     if removing:
         cleanup('retry-remove', command[1])
     else:
@@ -520,7 +523,7 @@ def header_profiles():
             shutil.copytree(source, directory)
             run('build-'+kernel+'-'+str(profile), ['make', '-C', directory,
                 'KERNEL_BUILD=/lib/modules/'+kernel+'/build', 'RP1_RUNTIME_CONTROLLER='+str(profile)])
-            names = NAMES if profile else NAMES[:1]
+            names = MODULES if profile else MODULES[:1]
             for name in names:
                 module = directory/(name+'.ko')
                 run('validate-'+kernel+'-'+name+'-'+str(profile), ['python3',
@@ -544,16 +547,20 @@ def missing_headers():
     cleanup()
 
 
+def signing_identity(name):
+    key, cert = Path('/var/lib/dkms/mok.key'), Path('/var/lib/dkms/mok.pub')
+    result = raw(['openssl', 'req', '-new', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+                  '-subj', '/CN='+name+'/', '-keyout', str(key), '-outform', 'DER', '-out', str(cert)])
+    require(result.returncode == 0, 'explicit signing identity setup failed')
+    key.chmod(0o600)
+    return key, cert
+
+
 def compression_signing():
     # Explicit header-config fixtures select native DKMS signing/compression.
     # Header code and generated compile configuration remain the stock inputs;
     # these variants exercise packaging transforms, not a qualified kernel.
-    key, cert = Path('/var/lib/dkms/mok.key'), Path('/var/lib/dkms/mok.pub')
-    generated = raw(['openssl', 'req', '-new', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
-                     '-subj', '/CN=Disposable-lifecycle-test/', '-keyout', str(key),
-                     '-outform', 'DER', '-out', str(cert)])
-    require(generated.returncode == 0, 'explicit test administrator key setup failed')
-    key.chmod(0o600)
+    key, cert = signing_identity('Disposable-lifecycle-test')
     key_digest, cert_digest = sha(key), sha(cert)
     originals = {k: Path('/lib/modules', k, 'build/.config').read_text() for k in KERNELS}
     references = {}
@@ -620,19 +627,15 @@ def compression_signing():
 
 
 def signature_failure():
-    key, cert = Path('/var/lib/dkms/mok.key'), Path('/var/lib/dkms/mok.pub')
-    result = raw(['openssl', 'req', '-new', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
-                  '-subj', '/CN=Disposable-signing-failure/', '-keyout', str(key), '-outform', 'DER', '-out', str(cert)])
-    require(result.returncode == 0, 'explicit signing identity setup failed')
-    key.chmod(0o600)
+    _, cert = signing_identity('Disposable-signing-failure')
     good_certificate = cert.read_bytes()
     for kernel in KERNELS:
         for name in ('.config', 'include/config/auto.conf'):
             path = Path('/lib/modules', kernel, 'build', name)
             path.write_text(path.read_text()+'\nCONFIG_MODULE_SIG_HASH="sha256"\n')
     cert.write_bytes(b'controlled invalid public certificate')
-    run('refuse-native-signing-warning', ['dpkg', '-i', DEB], 1)
-    require('"stage": "signature"' in STEPS[-1]['diagnosticTail'], 'native signing failure was concealed')
+    state = run('refuse-native-signing-warning', ['dpkg', '-i', DEB], 1)
+    require(state_is('failed-index', {}, state), 'unexpected signing failure state')
     cert.write_bytes(good_certificate)
     installed(run('retry-after-signing-repair', ['dpkg', '--configure', PACKAGE]))
     cleanup()
@@ -662,20 +665,21 @@ def predecessor(digest):
     require(raw(['dpkg-deb', '-e', str(OLD), '/tmp/old-control']).returncode == 0, 'version control extraction failed')
     run('refuse-direct-downgrade-before-dpkg', ['sh', '/tmp/old-control/preinst', 'upgrade', DEBIAN], 1)
     cleanup('rollback-remove-successor')
-    Path('/tmp/lifecycle-fault').write_text('build')
-    state = run('failed-rollback', ['dpkg', '-i', OLD], 1)
-    require(state_is('version-fixture-partial', {}, state), 'unexpected rollback failure state')
+    rollback()
+
+
+def rollback():
+    inject('build', 'failed-rollback', ['dpkg', '-i', OLD], 'version-fixture-partial')
     state = run('retry-exact-rollback-configure', ['dpkg', '--configure', PACKAGE])
     require(state_is('version-fixture', {}, state), 'synthetic version rollback retry did not converge')
-    Path('/tmp/lifecycle-fault').write_text('remove')
-    state = run('failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 1)
-    require(state_is('version-fixture-remove-failed', STEPS[-1]['before'], state), 'failed removal changed predecessor')
+    inject('remove', 'failed-owning-predecessor-removal', ['dpkg', '--purge', PACKAGE], 'version-fixture-remove-failed')
     cleanup('final-predecessor-cleanup')
     installed(run('successor-clean-install', ['dpkg', '-i', DEB]))
     cleanup()
 
 
 def main(digest):
+    check_container()
     setup()
     scenario = sys.argv[1]
     if scenario.startswith('fault-'):

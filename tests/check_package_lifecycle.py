@@ -694,7 +694,126 @@ def assess_history(scenario, steps):
         return coverage.attribute(results.accept(path, expected, 0))
 
 
+def failure(stage, code, diagnostic, **details):
+    return json.dumps(dict(contract='rp1-gpclk-package-indices-v1', status='failed',
+                           executionAuthorized=False, stage=stage, exitStatus=code, diagnostic=diagnostic, **details))
+
+
 class CoverageTests(unittest.TestCase):
+    def check_failure(self, scenario, steps, index, report):
+        item = steps[index]
+        text = item['diagnosticTail']
+        rows = assess_history(scenario, steps)
+        self.assertEqual(coverage.diagnostic_tail(item['stage'], text+'\n'+'x'*9000), report)
+        data = json.loads(report)
+        for bad in ('', '[]', report+'\n[{}]', report+'\n'+report, report+'\n'+failure('depmod', 64, 'failed'),
+                    report.replace('"failed"', '"failed", "status":"failed"'),
+                    *(json.dumps(dict(data, **change)) for change in (
+                        dict(exitStatus=0), dict(exitStatus=True), dict(exitStatus=1.0), dict(status='complete'),
+                        dict(executionAuthorized=0), dict(stage='depmod'), dict(stage='inventory' if data['stage']=='signature' else 'signature'), dict(command=[]), dict(command=None),
+                        dict(diagnostic='CMS Verification successful\nno CMS Verification failure'),
+                        dict(command=['signature-trailer', coverage.CLOCK])))):
+            changed = json.loads(json.dumps(steps))
+            changed[index]['diagnosticTail'] = text.replace(report, bad)
+            with self.subTest(scenario=scenario, bad=bad), self.assertRaisesRegex(ValueError, 'report|failure|signature|JSON'):
+                assess_history(scenario, changed)
+        return rows
+
+    def test_install_faults(self):
+        c = coverage
+        full = installed_snapshot()
+        failed = dict(full, packageManager='iF  '+DEBIAN)
+        gone = dict(packageManager='pn', packageQueryExit=0, modules=[], sourceTrees=[], dkms='', dkmsExit=0)
+        permit = json.dumps(dict(c.PREFLIGHT, status='permitted', routeSelected=False, transition='install'))
+        for name, report in (
+            ('inventory', failure('inventory', 1, 'unsafe DKMS cache directory preserved: '
+                f'/var/lib/dkms/{c.PACKAGE}/{VERSION}/foreign-inventory-fault')),
+            ('signature', failure('signature', 1, 'Could not find certificate from /var/lib/dkms/mok.pub\n',
+                command=['/usr/bin/openssl', 'x509', '-inform', 'DER', '-in', '/var/lib/dkms/mok.pub',
+                         '-out', '/tmp/rp1-package-signature-abc123_x/signer.pem']))):
+            scenario = 'fault-'+name
+            number, stage, retry, command, _ = c.INSTALL_FAULTS[scenario]
+            steps = [step(stage, c.INSTALL, gone, failed, 1, 'Preparing to unpack ...\n'+permit+'\n'+report+'\ndpkg: error'),
+                     step(retry, command, failed, full), step('purge', c.PURGE, full, gone)]
+            rows = self.check_failure(scenario, steps, 0, report)
+            self.assertEqual([(r['caseId'], r['stepIndices']) for r in rows], [(str(number), [0]), (str(number+1), [1])])
+            steps[1]['diagnosticTail'] = report
+            with self.assertRaisesRegex(ValueError, 'failed index report on retry'):
+                assess_history(scenario, steps)
+            steps[1]['diagnosticTail'] = ''
+            if name == 'signature':
+                steps[0]['diagnosticTail'] = failure('signature', 1, 'required module signature is absent',
+                                                      command=['signature-trailer', c.CLOCK])
+                self.assertEqual(assess_history(scenario, steps), rows)
+                compressed = json.loads(json.dumps(steps))
+                for obs in (compressed[0]['after'], compressed[1]['before']):
+                    obs['modules'][0]['path'] += '.xz'
+                with self.assertRaisesRegex(ValueError, 'wrong module'):
+                    assess_history(scenario, compressed)
+                compressed[0]['diagnosticTail'] = steps[0]['diagnosticTail'].replace(c.CLOCK, c.CLOCK+'.xz')
+                self.assertEqual(assess_history(scenario, compressed), rows)
+            steps[1]['after'] = failed
+            with self.assertRaisesRegex(ValueError, 'wrong result'):
+                assess_history(scenario, steps)
+
+    def test_recovery(self):
+        import package_lifecycle_linux as life
+        import package_upgrade_linux as upgrade
+        from version_identity import parse, debian_version
+        core = parse(VERSION)[0]
+        successor = f'{core[0]}.{core[1]}.{core[2]+1}'
+        revision = debian_version(successor, DEBIAN.rsplit('-', 1)[1])
+        new = installed_snapshot(successor, revision)
+        old = installed_snapshot(life.FIXTURE['version'], life.FIXTURE['debianVersion'])
+        def added(state):
+            return dict(state, packageManager='iF'+state['packageManager'][2:], modules=[],
+                        dkms=state['dkms'].split(',')[0]+': added')
+        failed = added(new)
+        def run(stage, command, expected=0):
+            calls.append(stage)
+            if expected:
+                point = marker.read_text()
+                self.assertEqual(point, 'remove' if stage.startswith('failed-owning') else 'build')
+                if skip != point:
+                    marker.unlink()
+                life.STEPS.append(dict(before=old))
+            return states[stage]
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(life, 'STEPS', []), patch.object(
+                life, 'run', run), patch.object(life, 'cleanup', lambda *args: calls.append('cleanup')):
+            marker = Path(tmp)/'marker'
+            with patch.object(life, 'MARKER', marker):
+                for skip, change, retry in [('', {}, new), ('build', {}, new), ('', {}, old),
+                        *(('', change, new) for change in (dict(dkms=''), dict(sourceTrees=old['sourceTrees']),
+                          dict(packageManager='iF  '+revision+'0'), dict(modules=new['modules']),
+                          dict(dkms=new['dkms'].splitlines()[0].replace('installed', 'built')),
+                          dict(packageQueryExit=1), dict(dkmsExit=1)))]:
+                    states = {'interrupted-upgrade': dict(failed, **change), 'retry-upgrade-configure': retry}
+                    calls = []
+                    if skip or change or retry is old:
+                        with self.assertRaisesRegex(ValueError, 'injection point|wrong failure state|incorrect configured'):
+                            upgrade.recover(life, 'B.deb', successor, revision)
+                    else:
+                        upgrade.recover(life, 'B.deb', successor, revision)
+                    self.assertEqual(calls, list(states)[:1 if skip or change else 2])
+                    if skip:
+                        self.assertEqual(marker.read_text(), skip)
+                        marker.unlink()
+                states = {'failed-rollback': added(old), 'retry-exact-rollback-configure': old,
+                          'failed-owning-predecessor-removal': dict(old, packageManager='pi  '+life.FIXTURE['debianVersion']),
+                          'successor-clean-install': installed_snapshot()}
+                for skip in ('build', 'remove', ''):
+                    calls = []
+                    if skip:
+                        with self.assertRaisesRegex(ValueError, 'injection point'):
+                            life.rollback()
+                        self.assertEqual(calls, list(states)[:1 if skip == 'build' else 3])
+                        self.assertEqual(marker.read_text(), skip)
+                        marker.unlink()
+                    else:
+                        life.rollback()
+                        self.assertEqual(calls, list(states)[:3]+['cleanup', 'successor-clean-install', 'cleanup'])
+
     def check_history(self, scenario, steps, mutations=()):
         rows = assess_history(scenario, steps)
         for i, step in enumerate(steps):
@@ -835,8 +954,9 @@ class CoverageTests(unittest.TestCase):
             step('purge', purge, full, gone)]
         held = dict(full, packageManager='iF  '+DEBIAN, modules=[], dkms=f'{package}/{VERSION}: added')
         self.check_history('package-lock', [step('initial-install', install, gone, full),
-            step('refuse-concurrent-same-version', install, held, held, 2, 'dpkg: frontend lock was locked'),
-            multi[-1]], [lambda s: s[1].update(diagnosticTail='clock failed')])
+            step('refuse-concurrent-same-version', install, held, held, 2, 'dpkg: error: dpkg frontend lock was locked by another process'),
+            multi[-1]], [lambda s, msg=msg: s[1].update(diagnosticTail=msg) for msg in (
+                'clock failed', 'dpkg: error: cannot access archive /tmp/lock: No such file or directory')])
 
         unpacked = dict(full, packageManager='iU  '+DEBIAN, modules=[], dkms='')
         self.check_history('dependency-recovery', [
@@ -886,12 +1006,22 @@ class CoverageTests(unittest.TestCase):
         failed = dict(full, modules=[], dkms='', packageManager='ri  '+DEBIAN)
         remove = ['dpkg', '--remove', package]
         retry = [step('install-before-remove-fault', install, gone, full),
-                 step('injected-remove-depmod', remove, full, failed, 1, 'injected depmod failure'),
+                 step('injected-remove-depmod', remove, full, failed, 1, failure('depmod', 64,
+                      f'injected depmod failure (exit 64): -a {coverage.KERNELS[0]}\n',
+                      command=['/usr/sbin/depmod', '-a', coverage.KERNELS[0]])),
                  step('retry-remove', remove, failed, removed), step('purge', purge, removed, gone)]
         self.check_history('fault-remove-depmod', retry, [lambda s: s[1].update(diagnosticTail='')])
         unpacked = dict(full, modules=[], dkms='', packageManager='iU  '+DEBIAN)
         unpack = [step('interrupted-before-configure', ['dpkg', '--unpack', install[-1]], gone, unpacked),
                   step('recover-configure', ['dpkg', '--configure', package], unpacked, full), multi[-1]]
+        for field, value in (('vermagic', full['modules'][1]['vermagic']+'\nextra'), ('signatureKey', 'x\ny'),
+                ('depends', '\nextra'), ('aliases', 'of:N*T*Cwsprrypi,rp1-gpclk-dkms-v1'),
+                ('depends', 'rp1_gpclk_dkms'), ('controllerInterlock', '1'), ('signer', 'a\0b')):
+            changed = json.loads(json.dumps(unpack))
+            for obs in (changed[1]['after'], changed[2]['before']):
+                obs['modules'][1][field] = value
+            with self.assertRaisesRegex(ValueError, 'unsafe observation|wrong result'):
+                assess_history('unpack-recovery', changed)
         self.assertEqual(self.check_history('unpack-recovery', unpack, [
             propagate(0, **gone), propagate(1, **gone), propagate(0, packageManager='iF  '+DEBIAN),
             propagate(0, sourceTrees=[]), propagate(0, dkms=full['dkms']), propagate(0, modules=full['modules'])]), [])
@@ -922,8 +1052,12 @@ class CoverageTests(unittest.TestCase):
             if not ext:
                 broken = json.loads(json.dumps(build))
                 broken['modules'][0].update(dict.fromkeys(hashes, 'd'*64))
+                root = '/tmp/rp1-package-signature-fixt_123/'
+                cms = failure('signature', 4, 'CMS Verification failure\nerror', command=['/usr/bin/openssl',
+                    'cms', '-verify', '-binary', '-inform', 'DER', '-in', root+'signature.der', '-content',
+                    root+'module.elf', '-certfile', root+'signer.pem', '-nointern', '-noverify', '-out', '/dev/null'])
                 signed.append(step('refuse-corrupt-signature', ['python3', '-I',
-                    '/usr/libexec/rp1-gpclk-dkms/package_indices.py'], broken, broken, 4, 'CMS Verification failure'))
+                    '/usr/libexec/rp1-gpclk-dkms/package_indices.py'], broken, broken, 4, cms))
             signed.append(step('exact-dkms-noop-.ko'+ext, ['dkms', 'install', '-m', package, '-v', VERSION,
                                '-k', coverage.KERNELS[0]], build, build))
             signed.append(step('remove-.ko'+ext, purge, build, gone))
@@ -933,6 +1067,7 @@ class CoverageTests(unittest.TestCase):
                     for module in item[side]['modules']:
                         module['signatureKey'] = ' '
 
+        self.check_failure('compression-signing', signed, 3, cms)
         rows = self.check_history('compression-signing', signed, [
             blank_key, lambda s: s[3].update(diagnosticTail='notcms verification failures'),
             lambda s: s[3].update(diagnosticTail=''), lambda s: s[3].update(before=s[2]['after'], after=s[2]['after']),
@@ -947,6 +1082,7 @@ class CoverageTests(unittest.TestCase):
         refusal = step('refuse-native-gzip-without-zlib', install, gone, gone, 1,
                        'dpkg: preparing unpack\n'+json.dumps(report)+'\ndpkg: error')
         unsupported = signed[:6]+[query, refusal]+signed[10:]
+        self.check_failure('compression-signing', unsupported, 3, cms)
         rows = self.check_history('compression-signing', unsupported, [
             lambda s: s.__setitem__(6, signed[6]), lambda s: s[6].update(diagnosticTail=''),
             lambda s: s[6].update(diagnosticTail=query['diagnosticTail']+' +ZLIB'),

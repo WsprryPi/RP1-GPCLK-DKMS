@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from version_identity import PACKAGE, VERSION, DEBIAN, DEB, expand
-from lifecycle_metadata import FIELDS
+from lifecycle_metadata import FIELDS, projected
 from lifecycle_results import decode, require, SCENARIOS
 
 MATRIX = Path(__file__).resolve().parents[1]/'release/package-lifecycle-matrix-v1.json'
@@ -33,11 +33,9 @@ INSTALL_FAULTS = {
                          'injected preinstall Python boundary failure'),
     'fault-unpack': (36, 'interrupted-overlay-unpack', 'retry-exact-unpack-configure', INSTALL,
                      'injected overlay payload'),
-    'fault-inventory': (50, 'interrupted-inventory', 'retry-inventory', CONFIGURE, '"stage": "inventory"'),
-    'fault-signature': (62, 'refuse-native-signing-warning', 'retry-after-signing-repair', CONFIGURE,
-                        '"stage": "signature"')}
+    'fault-inventory': (50, 'interrupted-inventory', 'retry-inventory', CONFIGURE, ''),
+    'fault-signature': (62, 'refuse-native-signing-warning', 'retry-after-signing-repair', CONFIGURE, '')}
 MODULES = ('rp1_gpclk_dkms', 'rp1_route_controller')
-INTERLOCK = dict(controllerInterlock='1', depends='rp1_route_controller', aliases='')
 OBSERVATION = dict(packageManager=str, packageQueryExit=int, dkms=str, dkmsExit=int, modules=list, sourceTrees=list)
 MODULE_FIELDS = set(FIELDS) | {'path', 'installedFileSha256', 'decompressedElfSha256'}
 HASH = re.compile('[a-f0-9]{64}')
@@ -66,7 +64,7 @@ def ordered(state):
 def observed(state):
     return all(type(state.get(k)) is t for k, t in OBSERVATION.items()) and all(
         isinstance(m, dict) and m.keys() == MODULE_FIELDS and all(isinstance(v, str) for v in m.values())
-        and HASH.fullmatch(m['installedFileSha256']) and HASH.fullmatch(m['decompressedElfSha256'])
+        and projected(m) and HASH.fullmatch(m['installedFileSha256']) and HASH.fullmatch(m['decompressedElfSha256'])
         for m in state['modules'])
 
 def canonical(state):
@@ -79,10 +77,11 @@ def installed_build(state, version, kernels=KERNELS):
     for m in state['modules']:
         path = re.sub(r'\.(gz|xz|zst)$', '', m['path'])
         kernel = expected.pop(path, None)
+        role = ('1', MODULES[1]) if path.endswith('/rp1_gpclk_dkms.ko') else ('', '')
         disk, elf = m['installedFileSha256'], m['decompressedElfSha256']
         if (not kernel or m['version'] != version or m['vermagic'].partition(' ')[0] != kernel
                 or (path == m['path'] and disk != elf)
-                or (path.endswith('/rp1_gpclk_dkms.ko') and not INTERLOCK.items() <= m.items())):
+                or m['aliases'] or (m['controllerInterlock'], m['depends']) != role):
             return False
     return not expected and sorted(state['dkms'].splitlines()) == [
         f'{PACKAGE}/{version}, {k}, aarch64: installed' for k in kernels]
@@ -115,6 +114,8 @@ def state_is(name, before, after, version=VERSION, debian=DEBIAN):
         return False
     if name in ('unpacked', 'dependency-unconfigured'):
         return status == 'iU  '+debian and not modules and not dkms
+    if name in ('failed-build', 'version-fixture-partial'):
+        return status == 'iF  '+debian and not modules and dkms == f'{PACKAGE}/{version}: added'
     configured = name in ('installed', 'one-kernel', 'version-fixture')
     expected = 'ii  '+debian if configured else matrix()['states'][name]['packageManager']
     if status != expected:
@@ -124,8 +125,6 @@ def state_is(name, before, after, version=VERSION, debian=DEBIAN):
     if name in ('version-fixture-remove-failed', 'failed-remove', 'failed-purge'):
         origin = 'version-fixture' if name == 'version-fixture-remove-failed' else 'installed'
         return state_is(origin, {}, before) and ordered(after) == dict(ordered(before), packageManager=status)
-    if name in ('failed-build', 'version-fixture-partial'):
-        return not modules and dkms == f'{PACKAGE}/{version}: added'
     if name == 'failed-install':
         return not modules and dkms in (f'{PACKAGE}/{version}, {k}, aarch64: built' for k in KERNELS)
     return name in ('failed-add', 'failed-remove-index', 'partial') and not modules and not dkms
@@ -172,16 +171,70 @@ def gzip_supported(step):
             'unavailable or contradictory kmod capabilities')
     return '+ZLIB' in flags
 
-def diagnostic_tail(stage, output):
+def diagnostic_tail(stage, output, after=None, validate=None):
+    reports = [decode(line) for line in output.splitlines() if re.match(r'\s*(?:\{|\[\s*[\]{}])', line)]
+    require(all(isinstance(r, dict) for r in reports), 'invalid report type')
+    if validate:
+        for report in reports:
+            validate(report)
+    if stage.startswith('retry-'):
+        require(all(r.get('status') == 'complete' and 'stage' not in r and 'exitStatus' not in r
+                    for r in reports if r.get('contract') == 'rp1-gpclk-package-indices-v1'),
+                'failed index report on retry')
     if stage == 'compression-capabilities':
         require(len(output) <= 8192, 'truncated capability query')
-    if stage != 'refuse-native-gzip-without-zlib':
+    if stage == 'refuse-concurrent-same-version':
+        errors = [line for line in output.splitlines() if line.startswith('dpkg: error:')]
+        require(not reports and len(errors) == 1 and re.fullmatch(r'dpkg: error: dpkg frontend lock was locked by '
+                r'(another process|(?:another|dpkg) process with pid [1-9][0-9]*)', errors[0]), 'missing frontend contention')
+        return errors[0]
+    if stage not in ('refuse-native-gzip-without-zlib', 'refuse-corrupt-signature',
+                     'interrupted-inventory', 'refuse-native-signing-warning',
+                     'injected-depmod', 'injected-remove-depmod'):
         return output[-8192:]
-    reports = [decode(line) for line in output.splitlines() if line.lstrip().startswith('{')]
-    require(reports == [dict(PREFLIGHT, status='refused',
-            error='native kmod lacks required compression support: +ZLIB')]
-            and reports[0]['executionAuthorized'] is False, 'missing or conflicting gzip refusal')
-    return json.dumps(reports[0])
+    if stage == 'refuse-native-gzip-without-zlib':
+        expected = dict(PREFLIGHT, status='refused', error='native kmod lacks required compression support: +ZLIB')
+    else:
+        if stage in ('interrupted-inventory', 'refuse-native-signing-warning') and len(reports) == 2:
+            admission = reports.pop(0)
+            require(admission == dict(PREFLIGHT, status='permitted', routeSelected=False, transition='install')
+                    and admission['executionAuthorized'] is admission['routeSelected'] is False, 'invalid unpack report')
+        expected = index_failure(stage, reports[0] if reports else None, after)
+    require(reports == [expected] and reports[0]['executionAuthorized'] is False, 'wrong report '+stage)
+    evidence = json.dumps(reports[0])
+    require(len(evidence) <= 8192, 'oversized failure report')
+    return evidence
+
+def index_failure(stage, report, after):
+    require(isinstance(report, dict) and type(report.get('exitStatus')) is int, 'missing index failure')
+    failure = dict(contract='rp1-gpclk-package-indices-v1', status='failed', executionAuthorized=False, exitStatus=1)
+    if stage == 'interrupted-inventory':
+        return dict(failure, stage='inventory', diagnostic='unsafe DKMS cache directory preserved: '
+                    f'/var/lib/dkms/{PACKAGE}/{VERSION}/foreign-inventory-fault')
+    if stage.endswith('depmod'):
+        return dict(failure, stage='depmod', command=['/usr/sbin/depmod', '-a', KERNELS[0]], exitStatus=64,
+                    diagnostic=f'injected depmod failure (exit 64): -a {KERNELS[0]}\n')
+    command, message = report.get('command'), report.get('diagnostic')
+    require(isinstance(command, list) and all(isinstance(x, str) for x in command)
+            and isinstance(message, str), 'invalid signature evidence')
+    if stage == 'refuse-native-signing-warning' and command[:1] == ['signature-trailer']:
+        require(after and len(command) == 2 and command[1:] == [m['path'] for m in after['modules']
+                                                               if m['path'].startswith(CLOCK)],
+                'signature failure on wrong module')
+        return dict(failure, stage='signature', command=command,
+                    diagnostic='required module signature is absent')
+    require(len(command) > 7 and re.fullmatch(r'/tmp/rp1-package-signature-[a-z0-9_]+/[^/]+', command[7]),
+            'invalid signature path')
+    root = command[7].rsplit('/', 1)[0]+'/'
+    if stage == 'refuse-native-signing-warning':
+        return dict(failure, stage='signature', command=['/usr/bin/openssl', 'x509', '-inform', 'DER',
+                    '-in', '/var/lib/dkms/mok.pub', '-out', root+'signer.pem'],
+                    diagnostic='Could not find certificate from /var/lib/dkms/mok.pub\n')
+    require(message.partition('\n')[0] == 'CMS Verification failure' and 'CMS Verification successful' not in message,
+            'missing CMS failure')
+    return dict(failure, stage='signature', exitStatus=4, diagnostic=message, command=['/usr/bin/openssl',
+                'cms', '-verify', '-binary', '-inform', 'DER', '-in', root+'signature.der', '-content',
+                root+'module.elf', '-certfile', root+'signer.pem', '-nointern', '-noverify', '-out', '/dev/null'])
 
 def attribute(value):
     scenario, steps = value['scenario'], value['steps']
@@ -211,6 +264,8 @@ def attribute(value):
         if command is None:
             return check_admission(step, before)
         require(step['command'] == command, 'wrong command '+stage)
+        if step['exitStatus'] or stage.startswith('retry-'):
+            diagnostic_tail(stage, step['diagnosticTail'], after)
         if diagnostic:
             pattern = r'(?<![\w.+-])'+diagnostic+r'(?![\w+-]|\.\w)'
             require(re.search(pattern, step['diagnosticTail']), 'missing diagnostic '+stage)
@@ -272,8 +327,7 @@ def attribute(value):
         signature = dict(signer='Disposable-lifecycle-test', signatureAlgorithm='PKCS#7', signatureHash='sha256')
         for suffix in ('.ko', '.ko.gz', '.ko.xz', '.ko.zst'):
             if suffix == '.ko.gz' and not gzip_supported(take('compression-capabilities', FEATURES)):
-                refusal = take('refuse-native-gzip-without-zlib', code=1, state='preinstall-refused')
-                diagnostic_tail(refusal['stage'], refusal['diagnosticTail'])
+                take('refuse-native-gzip-without-zlib', code=1, state='preinstall-refused')
                 continue
             take('signed-install-'+suffix, state='installed')
             signed = previous
@@ -289,7 +343,7 @@ def attribute(value):
                 damaged = dict(clock, installedFileSha256=digest, decompressedElfSha256=digest)
                 previous = dict(signed, modules=[damaged, *rest])
                 take('refuse-corrupt-signature', ['python3', '-I', '/usr/libexec/rp1-gpclk-dkms/package_indices.py'],
-                     code=4, diagnostic='(?i:CMS verification failure)')
+                     code=4)
             previous = signed
             take('exact-dkms-noop-'+suffix, ['dkms', 'install', '-m', PACKAGE, '-v', VERSION, '-k', KERNELS[0]])
             take('remove-'+suffix, PURGE, 22, 23)
@@ -339,7 +393,7 @@ def attribute(value):
     elif scenario == 'package-lock':
         take('initial-install', state='installed')
         previous = start('failed-build')
-        take('refuse-concurrent-same-version', INSTALL, 59, diagnostic='lock')
+        take('refuse-concurrent-same-version', INSTALL, 59)
         previous = start('installed')
     elif scenario == 'foreign-state':
         take('refuse-provider-installation', INSTALL, 10)
@@ -373,7 +427,7 @@ def attribute(value):
         fault = scenario.removeprefix('fault-')
         number = FAULT_CASE[fault]
         stage = 'injected-'+fault
-        message = 'injected depmod failure' if fault.endswith('depmod') else ''
+        message = ''
         action, retry = CONFIGURE, 'retry-configure'
         if fault in ('remove', 'purge', 'remove-depmod'):
             take('install-before-remove-fault', state='installed')

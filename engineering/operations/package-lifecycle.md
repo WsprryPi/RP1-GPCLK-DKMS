@@ -318,6 +318,18 @@ Stable bytes alone cannot establish that no build command ran. Missing-module
 repair starts with only the 2712 clock file removed. Its registration can carry
 the native difference warning until repair.
 
+One-shot build and removal faults must consume their marker before recovery.
+Interrupted upgrades require only the successor source and added registration,
+the exact half-configured Debian revision, successful queries and no modules.
+Persistent compiler and depmod injections remain active through the failed command.
+
+The runner retains the unique failure report before shortening command output.
+The host checks its stage, command when applicable, inner exit and diagnostic.
+A damaged clock requires OpenSSL CMS verification failure. The invalid certificate
+fixture can instead leave an unsigned clock or fail certificate decoding.
+The inventory fault identifies the injected file in the DKMS cache. Lock
+contention requires the dpkg frontend lock error.
+
 Each signed variant must survive its exact DKMS install before immediate purge.
 The raw clock corruption must trigger CMS verification failure and be restored
 before that install. A successful kmod query selects the gzip branch. Without
@@ -331,7 +343,9 @@ Each installed module is queried once with native `modinfo --null`. The bounded
 parser accepts raw `key=value` and generated `key: value` records, preserves
 repeated alias ordering, requires one nonempty version and vermagic, rejects
 duplicate scalar fields, and permits absent optional signing/interlock fields.
-Multiline signature material is outside the projected field set; projected
+Neither resident module advertises an autoload alias. Only the clock declares
+the controller interlock and depends on the controller. The controller has no
+module dependency. Multiline signature material is outside the projected field set; projected
 scalar fields cannot contain line breaks. Nonzero status, malformed framing,
 missing identity, and oversized output fail the snapshot.
 
