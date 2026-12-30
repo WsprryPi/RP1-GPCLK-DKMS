@@ -2,8 +2,9 @@
 
 # Install the standalone driver
 
-**Check for an existing managed installation first.** Use the
-[managed exit](maintenance.md) before replacing one. An application built
+**Stop if WsprryPi manages your RP1 driver or ownership is uncertain.** Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration.
+
+The [managed exit procedure](maintenance.md) is restricted to separately authorized disposable copies. An application built
 for the old provider cannot manage this driver.
 
 Use a supported Pi 5 or CM5, stock 64-bit Raspberry Pi kernel, matching

@@ -13,6 +13,10 @@ procedure. Preserve configuration, signing material and recovery inputs.
 
 ## Managed exit
 
+**Qualification procedure only.** Use a disposable copy of the station only with separate authorization. Preserve the original installation. Migration of existing production stations has not been qualified. Contact the maintainer before attempting migration.
+
+Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together.
+
 The following procedure applies to an authenticated 2.0.6-1 managed release
 owned by `WsprryPi/WsprryPi`. Verify the actual installed version, scripts
 and matching tagged source before proceeding. For other versions use that
@@ -24,8 +28,7 @@ removal if any other package would change.** A core dependency below
 `3~` also prevents installing 3.0.0. Never force dependencies or start
 standalone runtime preparation on a dependent station.
 
-Full station retirement is a separately authorized client operation on a
-disposable copy only. Preserve the original station. Verify installed
+On the authorized copy, verify installed
 enrollment support for `remove-station --prepare-rp1`, the authenticated
 facade, matching requirements and client before proceeding. Source support
 alone proves nothing about installed tools. If unavailable, stop.

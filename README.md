@@ -6,12 +6,12 @@ RP1-GPCLK-DKMS provides independent clock and route modules for Raspberry Pi 5
 and Compute Module 5. DKMS builds both against stock Raspberry Pi headers.
 The stock `clk-rp1` driver remains the clock provider.
 
+**Stop if WsprryPi manages your RP1 driver or ownership is uncertain.** Do not upgrade either package, remove admission hooks, or run the installer. Keep the existing client, driver, receipts, and recovery tools together. A managed retirement procedure exists, but it has not been qualified for existing production stations. Contact the maintainer before attempting migration. The [managed exit procedure](docs/maintenance.md) is restricted to separately authorized disposable copies.
+
 [Install the Debian package](docs/installation.md), reboot and inspect
 `sudo rp1-route status`. The driver starts without a route. An administrator
 can select GPIO4 or GPIO20 for a compatible client. No station software is required.
 
-**Managed clients must migrate before upgrading.** Follow the
-[managed exit procedure](docs/maintenance.md) with the existing software.
 The standalone package cannot restore a managed application or its settings.
 Reboot activation and physical operation require separate target verification.
 
